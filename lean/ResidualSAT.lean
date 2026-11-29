@@ -50,7 +50,7 @@ theorem restrict_clause_correct (v : Valuation) (x : Nat) (b : Bool) (c : Clause
     by_cases h : y = x
     · subst y
       cases s <;> cases b <;>
-        simp [restrictClause, evalClause, evalLiteral, assign, evalResidual, ih]
+        simp [restrictClause, evalClause, evalLiteral, assign, evalResidual, ih] <;> exact ih
     · cases ht : restrictClause x b ls with
       | none =>
         rw [ht] at ih
