@@ -61,8 +61,8 @@ theorem conjunction_sat_iff (a b : Expr)
   constructor
   · intro ⟨v,h⟩
     change (eval v a && eval v b) = true at h
-    have hs := Bool.and_eq_true.mp h
-    exact ⟨⟨v,hs.1⟩,⟨v,hs.2⟩⟩
+    rw [Bool.and_eq_true] at h
+    exact ⟨⟨v,h.1⟩,⟨v,h.2⟩⟩
   · intro ⟨⟨v,hv⟩,⟨w,hw⟩⟩
     let u : Valuation := fun x => if x ∈ vars a then v x else w x
     have ha : eval u a = eval v a :=
@@ -79,7 +79,8 @@ theorem disjunction_sat_iff (a b : Expr) :
   constructor
   · intro ⟨v,h⟩
     change (eval v a || eval v b) = true at h
-    rcases Bool.or_eq_true.mp h with ha | hb
+    rw [Bool.or_eq_true] at h
+    rcases h with ha | hb
     · exact Or.inl ⟨v,ha⟩
     · exact Or.inr ⟨v,hb⟩
   · intro h
