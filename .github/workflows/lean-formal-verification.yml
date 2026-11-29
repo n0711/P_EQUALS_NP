@@ -36,7 +36,7 @@ jobs:
         shell: bash
       - name: Reject unproved declarations and unexpected axioms
         run: |
-          ! grep -E '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean ReferenceSAT.lean
+          if grep -nE '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean ReferenceSAT.lean; then exit 1; fi
           python3 - <<'PY'
           from pathlib import Path
           log = Path("lean-check.log").read_text()
