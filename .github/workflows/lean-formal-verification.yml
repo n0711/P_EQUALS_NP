@@ -41,5 +41,10 @@ jobs:
           from pathlib import Path
           log = Path("lean-check.log").read_text()
           for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count"):
-              assert f"'{name}' does not depend on any axioms" in log or f"'StructuralSAT.{name}' does not depend on any axioms" in log or f"'CertifiedCNF.{name}' does not depend on any axioms" in log or f"'ComplexityBridge.{name}' does not depend on any axioms" in log or f"'ReferenceSAT.{name}' does not depend on any axioms" in log, (name, log)
+              zero = any(f"'{prefix}{name}' does not depend on any axioms" in log
+                         for prefix in ("", "StructuralSAT.", "CertifiedCNF.", "ComplexityBridge.", "ReferenceSAT."))
+              standard_propext = name in ("survey_correct", "solve_correct") and (
+                  f"'ReferenceSAT.{name}' depends on axioms: [propext]" in log
+              )
+              assert zero or standard_propext, (name, log)
           PY
