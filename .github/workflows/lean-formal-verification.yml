@@ -34,21 +34,25 @@ jobs:
           lean ComplexityBridge.lean | tee -a lean-check.log
           lean ReferenceSAT.lean | tee -a lean-check.log
           lean ResidualSAT.lean | tee -a lean-check.log
+          lean SymbolicElimination.lean | tee -a lean-check.log
         shell: bash
       - name: Reject unproved declarations and unexpected axioms
         run: |
-          if grep -nE '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean ReferenceSAT.lean ResidualSAT.lean; then exit 1; fi
+          if grep -nE '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean ReferenceSAT.lean ResidualSAT.lean SymbolicElimination.lean; then exit 1; fi
           python3 - <<'PY'
           from pathlib import Path
           log = Path("lean-check.log").read_text()
-          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count", "restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat", "pairFormula_length", "prefix_residual_exact", "unit_residual_injective", "prefix_residual_injective", "all_bits_count", "all_bits_length", "all_bits_complete", "merge_unit_pair"):
+          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count", "restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat", "pairFormula_length", "prefix_residual_exact", "unit_residual_injective", "prefix_residual_injective", "all_bits_count", "all_bits_length", "all_bits_complete", "merge_unit_pair", "clause_append", "cnf_append", "row_correct", "cross_correct", "pivot_identity", "elimination_correct", "row_count", "cross_count", "elimination_count"):
               zero = any(f"'{prefix}{name}' does not depend on any axioms" in log
-                         for prefix in ("", "StructuralSAT.", "CertifiedCNF.", "ComplexityBridge.", "ReferenceSAT.", "ResidualSAT."))
+                         for prefix in ("", "StructuralSAT.", "CertifiedCNF.", "ComplexityBridge.", "ReferenceSAT.", "ResidualSAT.", "SymbolicElimination."))
               standard_propext = name in ("survey_correct", "solve_correct") and (
                   f"'ReferenceSAT.{name}' depends on axioms: [propext]" in log
               )
               residual_names = ("restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat", "pairFormula_length", "prefix_residual_exact", "unit_residual_injective", "prefix_residual_injective", "all_bits_count", "all_bits_length", "all_bits_complete", "merge_unit_pair")
               standard_residual = any(f"'ResidualSAT.{name}' depends on axioms: [{deps}]" in log
                                       for deps in ("propext", "Quot.sound", "propext, Quot.sound", "Quot.sound, propext")) if name in residual_names else False
-              assert zero or standard_propext or standard_residual, (name, log)
+              symbolic_names = ("clause_append", "cnf_append", "row_correct", "cross_correct", "pivot_identity", "elimination_correct", "row_count", "cross_count", "elimination_count")
+              standard_symbolic = any(f"'SymbolicElimination.{name}' depends on axioms: [{deps}]" in log
+                                      for deps in ("propext", "Quot.sound", "propext, Quot.sound", "Quot.sound, propext")) if name in symbolic_names else False
+              assert zero or standard_propext or standard_residual or standard_symbolic, (name, log)
           PY
