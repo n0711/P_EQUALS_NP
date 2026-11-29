@@ -41,13 +41,13 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           log = Path("lean-check.log").read_text()
-          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count", "restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat"):
+          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count", "restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat", "pairFormula_length", "prefix_residual_exact", "unit_residual_injective", "prefix_residual_injective"):
               zero = any(f"'{prefix}{name}' does not depend on any axioms" in log
                          for prefix in ("", "StructuralSAT.", "CertifiedCNF.", "ComplexityBridge.", "ReferenceSAT.", "ResidualSAT."))
               standard_propext = name in ("survey_correct", "solve_correct") and (
                   f"'ReferenceSAT.{name}' depends on axioms: [propext]" in log
               )
-              residual_names = ("restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat")
+              residual_names = ("restrict_clause_correct", "restrict_cnf_correct", "sat_split", "mem_dedup", "dedup_sat", "pairFormula_length", "prefix_residual_exact", "unit_residual_injective", "prefix_residual_injective")
               standard_residual = any(f"'ResidualSAT.{name}' depends on axioms: [{deps}]" in log
                                       for deps in ("propext", "Quot.sound", "propext, Quot.sound", "Quot.sound, propext")) if name in residual_names else False
               assert zero or standard_propext or standard_residual, (name, log)
