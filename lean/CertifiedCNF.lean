@@ -32,13 +32,52 @@ def Certified (f : CNF) (rs : List Certificate) : Prop :=
 def augment (f : CNF) (rs : List Certificate) : CNF :=
   f ++ rs.map Certificate.body
 
+-- Direct constructive list lemmas avoid dependencies from library rewriting.
+private theorem memAppendLeft {α : Type} {x : α} {xs : List α}
+    (ys : List α) (h : x ∈ xs) : x ∈ xs ++ ys := by
+  induction h with
+  | head as => exact List.Mem.head (as ++ ys)
+  | tail b _ ih => exact List.Mem.tail b ih
+
+private theorem memAppendSplit {α : Type} {x : α} (xs ys : List α)
+    (h : x ∈ xs ++ ys) : x ∈ xs ∨ x ∈ ys := by
+  induction xs with
+  | nil => exact Or.inr h
+  | cons a as ih =>
+    change x ∈ a :: (as ++ ys) at h
+    cases h with
+    | head => exact Or.inl (List.Mem.head as)
+    | tail _ ht =>
+      cases ih ht with
+      | inl hl => exact Or.inl (List.Mem.tail a hl)
+      | inr hr => exact Or.inr hr
+
+private theorem memMapWitness {α β : Type} (g : α → β)
+    (xs : List α) {y : β} (h : y ∈ xs.map g) :
+    ∃ a, a ∈ xs ∧ g a = y := by
+  induction xs with
+  | nil => cases h
+  | cons a as ih =>
+    change y ∈ g a :: as.map g at h
+    cases h with
+    | head => exact ⟨a, List.Mem.head as, rfl⟩
+    | tail _ ht =>
+      obtain ⟨b, hb, he⟩ := ih ht
+      exact ⟨b, List.Mem.tail a hb, he⟩
+
 theorem resolution_sound (v : Valuation) (g : Nat) (body : Clause)
     (hp : evalClause v ((g, true) :: body) = true)
     (hn : evalClause v ((g, false) :: body) = true) :
     evalClause v body = true := by
   cases h : v g with
-  | false => simpa [evalClause, evalLiteral, h] using hp
-  | true => simpa [evalClause, evalLiteral, h] using hn
+  | false =>
+    change (v g || evalClause v body) = true at hp
+    rw [h] at hp
+    exact hp
+  | true =>
+    change (!(v g) || evalClause v body) = true at hn
+    rw [h] at hn
+    exact hn
 
 theorem augment_models_iff (f : CNF) (rs : List Certificate)
     (hcert : Certified f rs) (v : Valuation) :
@@ -46,12 +85,12 @@ theorem augment_models_iff (f : CNF) (rs : List Certificate)
   constructor
   · intro hm c hc
     apply hm c
-    exact List.mem_append.mpr (Or.inl hc)
+    exact memAppendLeft (rs.map Certificate.body) hc
   · intro hm c hc
     change c ∈ f ++ rs.map Certificate.body at hc
-    rcases List.mem_append.mp hc with hold | hnew
+    rcases memAppendSplit f (rs.map Certificate.body) hc with hold | hnew
     · exact hm c hold
-    · obtain ⟨r, hr, heq⟩ := List.mem_map.mp hnew
+    · obtain ⟨r, hr, heq⟩ := memMapWitness Certificate.body rs hnew
       subst c
       obtain ⟨hp, hn⟩ := hcert r hr
       exact resolution_sound v r.pivot r.body (hm _ hp) (hm _ hn)
