@@ -36,7 +36,17 @@ def survey : (n : Nat) → (Bits n → Bool) → Nat × Bool
 
 private theorem or_true_iff (a b : Bool) :
     (a || b) = true ↔ a = true ∨ b = true := by
-  cases a <;> cases b <;> decide
+  cases a <;> cases b
+  · constructor
+    · intro h
+      cases h
+    · intro h
+      cases h with
+      | inl h => cases h
+      | inr h => cases h
+  · exact ⟨fun _ => Or.inr rfl, fun _ => rfl⟩
+  · exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+  · exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
 
 theorem survey_correct (n : Nat) : ∀ p : Bits n → Bool,
     (survey n p).2 = true ↔ ∃ a, p a = true := by
