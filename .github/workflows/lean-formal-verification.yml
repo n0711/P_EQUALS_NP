@@ -28,14 +28,16 @@ jobs:
       - name: Check proof terms
         run: |
           lean --version
+          set -o pipefail
           lean StructuralSAT.lean | tee lean-check.log
+          lean CertifiedCNF.lean | tee -a lean-check.log
         shell: bash
       - name: Reject unproved declarations and unexpected axioms
         run: |
-          ! grep -E '\b(sorry|admit|axiom)\b' StructuralSAT.lean
+          ! grep -E '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean
           python3 - <<'PY'
           from pathlib import Path
           log = Path("lean-check.log").read_text()
-          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle"):
-              assert f"'{name}' does not depend on any axioms" in log or f"'StructuralSAT.{name}' does not depend on any axioms" in log, (name, log)
+          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff"):
+              assert f"'{name}' does not depend on any axioms" in log or f"'StructuralSAT.{name}' does not depend on any axioms" in log or f"'CertifiedCNF.{name}' does not depend on any axioms" in log, (name, log)
           PY
