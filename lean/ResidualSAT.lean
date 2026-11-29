@@ -140,4 +140,100 @@ theorem dedup_sat (fs : List CNF) : FrontierSat (dedup fs) ↔ FrontierSat fs :=
 #print axioms mem_dedup
 #print axioms dedup_sat
 
+-- Equality-pair counterfamily. Even indices are assigned first.
+def pairFormula (start : Nat) : Nat → CNF
+  | 0 => []
+  | n+1 => [(start,false),(start+1,true)] ::
+           [(start,true),(start+1,false)] :: pairFormula (start+2) n
+
+def unitResidual (start : Nat) : List Bool → CNF
+  | [] => []
+  | b :: bs => [(start+1,b)] :: unitResidual (start+2) bs
+
+def prefixRestrict (start : Nat) : List Bool → CNF → CNF
+  | [], f => f
+  | b :: bs, f => prefixRestrict (start+2) bs (restrictCNF start b f)
+
+theorem pairFormula_length (start n : Nat) :
+    (pairFormula start n).length = 2*n := by
+  induction n generalizing start with
+  | zero => rfl
+  | succ n ih =>
+    simp [pairFormula, ih]
+    omega
+
+private theorem pair_unchanged_below (x : Nat) (b : Bool) (n start : Nat)
+    (h : x < start) : restrictCNF x b (pairFormula start n) = pairFormula start n := by
+  induction n generalizing start with
+  | zero => rfl
+  | succ n ih =>
+    have h1 : start ≠ x := by omega
+    have h2 : start+1 ≠ x := by omega
+    have ht := ih (start+2) (by omega)
+    simp [pairFormula, restrictCNF, restrictClause, h1, h2, ht]
+
+private theorem prefix_keeps_unit (bs : List Bool) (start y : Nat) (s : Bool)
+    (f : CNF) (h : y < start) :
+    prefixRestrict start bs ([(y,s)] :: f) =
+      [(y,s)] :: prefixRestrict start bs f := by
+  induction bs generalizing start f with
+  | nil => rfl
+  | cons b bs ih =>
+    have hstep : restrictCNF start b ([(y,s)] :: f) =
+        [(y,s)] :: restrictCNF start b f := by
+      simp [restrictCNF, restrictClause, Nat.ne_of_lt h]
+    simp only [prefixRestrict, hstep]
+    exact ih (start+2) (restrictCNF start b f) (by omega)
+
+theorem prefix_residual_exact (bs : List Bool) (start : Nat) :
+    prefixRestrict start bs (pairFormula start bs.length) =
+      unitResidual start bs := by
+  induction bs generalizing start with
+  | nil => rfl
+  | cons b bs ih =>
+    have ht := pair_unchanged_below start b bs.length (start+2) (by omega)
+    have hne : start+1 ≠ start := by omega
+    have hstep : restrictCNF start b (pairFormula start (bs.length+1)) =
+        [(start+1,b)] :: pairFormula (start+2) bs.length := by
+      cases b <;> simp [pairFormula, restrictCNF, restrictClause, hne, ht]
+    change prefixRestrict (start+2) bs
+      (restrictCNF start b (pairFormula start (bs.length+1))) =
+        [(start+1,b)] :: unitResidual (start+2) bs
+    rw [hstep, prefix_keeps_unit bs (start+2) (start+1) b _ (by omega), ih]
+
+theorem unit_residual_injective (start : Nat) (a b : List Bool)
+    (h : unitResidual start a = unitResidual start b) : a = b := by
+  induction a generalizing start b with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons c cs => simp [unitResidual] at h
+  | cons c cs ih =>
+    cases b with
+    | nil => simp [unitResidual] at h
+    | cons d ds =>
+      change ([(start+1,c)] :: unitResidual (start+2) cs) =
+        ([(start+1,d)] :: unitResidual (start+2) ds) at h
+      injection h with hh ht
+      have hb : c = d := by
+        have hp := congrArg (fun cl : Clause => (cl.headD (0,false)).2) hh
+        exact hp
+      have htail := ih (start+2) ds ht
+      rw [hb, htail]
+
+theorem prefix_residual_injective (start : Nat) (n : Nat) (a b : List Bool)
+    (ha : a.length = n) (hb : b.length = n)
+    (h : prefixRestrict start a (pairFormula start n) =
+      prefixRestrict start b (pairFormula start n)) : a = b := by
+  have h1 := prefix_residual_exact a start
+  have h2 := prefix_residual_exact b start
+  rw [ha] at h1
+  rw [hb] at h2
+  exact unit_residual_injective start a b (h1.symm.trans (h.trans h2))
+
+#print axioms pairFormula_length
+#print axioms prefix_residual_exact
+#print axioms unit_residual_injective
+#print axioms prefix_residual_injective
+
 end ResidualSAT
