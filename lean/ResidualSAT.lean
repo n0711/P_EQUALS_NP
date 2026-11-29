@@ -236,93 +236,6 @@ theorem prefix_residual_injective (start : Nat) (n : Nat) (a b : List Bool)
 #print axioms unit_residual_injective
 #print axioms prefix_residual_injective
 
-/- Explicit obstruction to polynomial width from syntactic merging alone.
-   The family consists of independent equality gadgets. -/
-
-def equalityGadget (i : Nat) : CNF :=
-  [[(2*i, false), (2*i+1, true)], [(2*i, true), (2*i+1, false)]]
-
-def equalityFamily (i : Nat) : Nat → CNF
-  | 0 => []
-  | n+1 => equalityGadget i ++ equalityFamily (i+1) n
-
-def unitResidual (i : Nat) : List Bool → CNF
-  | [] => []
-  | b :: bs => [(2*i+1,b)] :: unitResidual (i+1) bs
-
-def restrictGuards (i : Nat) : List Bool → CNF → CNF
-  | [], f => f
-  | b :: bs, f => restrictGuards (i+1) bs (restrictCNF (2*i) b f)
-
-theorem restrict_append (x : Nat) (b : Bool) (f g : CNF) :
-    restrictCNF x b (f ++ g) = restrictCNF x b f ++ restrictCNF x b g := by
-  induction f with
-  | nil => rfl
-  | cons c cs ih =>
-    cases h : restrictClause x b c <;> simp [restrictCNF, h, ih]
-
-theorem gadget_restrict (i : Nat) (b : Bool) :
-    restrictCNF (2*i) b (equalityGadget i) = [[(2*i+1,b)]] := by
-  have h : 2*i+1 ≠ 2*i := by omega
-  cases b <;> simp [equalityGadget, restrictCNF, restrictClause, h]
-
-theorem family_untouched (x i n : Nat) (b : Bool) (h : x < 2*i) :
-    restrictCNF x b (equalityFamily i n) = equalityFamily i n := by
-  induction n generalizing i with
-  | zero => rfl
-  | succ n ih =>
-    have h1 : 2*i ≠ x := by omega
-    have h2 : 2*i+1 ≠ x := by omega
-    have h3 : x < 2*(i+1) := by omega
-    rw [equalityFamily, restrict_append, ih (i+1) h3]
-    simp [equalityGadget, restrictCNF, restrictClause, h1, h2]
-
-theorem guard_restrict_append (i : Nat) (bs : List Bool) (f g : CNF) :
-    restrictGuards i bs (f ++ g) = restrictGuards i bs f ++ restrictGuards i bs g := by
-  induction bs generalizing i f g with
-  | nil => rfl
-  | cons b bs ih =>
-    simp only [restrictGuards, restrict_append]
-    exact ih (i+1) _ _
-
-theorem unit_untouched (y i : Nat) (s : Bool) (bs : List Bool) (h : y < 2*i) :
-    restrictGuards i bs [[(y,s)]] = [[(y,s)]] := by
-  induction bs generalizing i with
-  | nil => rfl
-  | cons b bs ih =>
-    have h1 : y ≠ 2*i := by omega
-    have h2 : y < 2*(i+1) := by omega
-    simp only [restrictGuards, restrictCNF, restrictClause, h1, if_false,
-      Option.map_some]
-    exact ih (i+1) h2
-
-theorem family_residual (i : Nat) (bs : List Bool) :
-    restrictGuards i bs (equalityFamily i bs.length) = unitResidual i bs := by
-  induction bs generalizing i with
-  | nil => rfl
-  | cons b bs ih =>
-    have h : 2*i < 2*(i+1) := by omega
-    have h' : 2*i+1 < 2*(i+1) := by omega
-    simp only [List.length_cons, equalityFamily, restrictGuards, restrict_append,
-      gadget_restrict, family_untouched _ _ _ _ h]
-    rw [guard_restrict_append, unit_untouched _ _ _ _ h', ih]
-    rfl
-
-theorem residual_injective (i : Nat) (a b : List Bool)
-    (h : unitResidual i a = unitResidual i b) : a = b := by
-  induction a generalizing i b with
-  | nil =>
-    cases b with
-    | nil => rfl
-    | cons b bs => simp [unitResidual] at h
-  | cons a as ih =>
-    cases b with
-    | nil => simp [unitResidual] at h
-    | cons b bs =>
-      simp only [unitResidual, List.cons.injEq, Prod.mk.injEq, true_and] at h
-      obtain ⟨hab, ht⟩ := h
-      rw [hab, ih (i+1) bs ht]
-
 def allBits : Nat → List (List Bool)
   | 0 => [[]]
   | n+1 => (allBits n).map (List.cons false) ++ (allBits n).map (List.cons true)
@@ -346,24 +259,22 @@ theorem all_bits_length (n : Nat) (bs : List Bool) (h : bs ∈ allBits n) :
     · subst bs
       simp [ih a ha]
 
-theorem distinct_guard_paths (i n : Nat) (a b : List Bool)
-    (ha : a.length = n) (hb : b.length = n)
-    (h : restrictGuards i a (equalityFamily i n) =
-      restrictGuards i b (equalityFamily i n)) : a = b := by
-  -- Restore each path's own length before applying the residual identity.
-  have h1 := family_residual i a
-  have h2 := family_residual i b
-  rw [ha] at h1
-  rw [hb] at h2
-  apply residual_injective i a b
-  rw [← h1, ← h2]
-  exact h
+theorem all_bits_complete (bs : List Bool) : bs ∈ allBits bs.length := by
+  induction bs with
+  | nil => simp [allBits]
+  | cons b bs ih =>
+    cases b <;> simp [allBits, ih]
 
-#print axioms gadget_restrict
-#print axioms family_residual
-#print axioms residual_injective
+-- Complementary unit branches with an identical remainder may be combined.
+theorem merge_unit_pair (v : Valuation) (y : Nat) (f : CNF) :
+    (evalCNF v ([(y,false)] :: f) || evalCNF v ([(y,true)] :: f)) =
+      evalCNF v f := by
+  cases hy : v y <;> cases hf : evalCNF v f <;>
+    simp [evalCNF, evalClause, evalLiteral, hy, hf]
+
 #print axioms all_bits_count
 #print axioms all_bits_length
-#print axioms distinct_guard_paths
+#print axioms all_bits_complete
+#print axioms merge_unit_pair
 
 end ResidualSAT
