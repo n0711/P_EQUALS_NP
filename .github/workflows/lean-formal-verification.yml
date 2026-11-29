@@ -32,13 +32,14 @@ jobs:
           lean StructuralSAT.lean | tee lean-check.log
           lean CertifiedCNF.lean | tee -a lean-check.log
           lean ComplexityBridge.lean | tee -a lean-check.log
+          lean ReferenceSAT.lean | tee -a lean-check.log
         shell: bash
       - name: Reject unproved declarations and unexpected axioms
         run: |
-          ! grep -E '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean
+          ! grep -E '\b(sorry|admit|axiom)\b' StructuralSAT.lean CertifiedCNF.lean ComplexityBridge.lean ReferenceSAT.lean
           python3 - <<'PY'
           from pathlib import Path
           log = Path("lean-check.log").read_text()
-          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P"):
-              assert f"'{name}' does not depend on any axioms" in log or f"'StructuralSAT.{name}' does not depend on any axioms" in log or f"'CertifiedCNF.{name}' does not depend on any axioms" in log or f"'ComplexityBridge.{name}' does not depend on any axioms" in log, (name, log)
+          for name in ("guard_resolution", "binary_recovery", "model_preservation", "odd_cycle", "guarded_odd_cycle", "resolution_sound", "augment_models_iff", "augment_sat_iff", "eval_subst", "eval_monotone", "polynomial_transfer", "class_collapse_of_complete_in_P", "survey_correct", "survey_count", "solve_correct", "solve_count"):
+              assert f"'{name}' does not depend on any axioms" in log or f"'StructuralSAT.{name}' does not depend on any axioms" in log or f"'CertifiedCNF.{name}' does not depend on any axioms" in log or f"'ComplexityBridge.{name}' does not depend on any axioms" in log or f"'ReferenceSAT.{name}' does not depend on any axioms" in log, (name, log)
           PY
