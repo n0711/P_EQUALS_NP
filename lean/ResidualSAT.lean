@@ -1,0 +1,143 @@
+/-! Exact CNF residuals, branching and syntactic frontier compression. -/
+set_option warningAsError true
+namespace ResidualSAT
+
+abbrev Literal := Nat × Bool
+abbrev Clause := List Literal
+abbrev CNF := List Clause
+abbrev Valuation := Nat → Bool
+
+def assign (v : Valuation) (x : Nat) (b : Bool) : Valuation :=
+  fun y => if y = x then b else v y
+
+def evalLiteral (v : Valuation) (l : Literal) : Bool :=
+  if l.2 then v l.1 else !(v l.1)
+
+def evalClause (v : Valuation) : Clause → Bool
+  | [] => false
+  | l :: ls => evalLiteral v l || evalClause v ls
+
+def evalCNF (v : Valuation) : CNF → Bool
+  | [] => true
+  | c :: cs => evalClause v c && evalCNF v cs
+
+-- none denotes a satisfied clause; some [] denotes a contradiction.
+def restrictClause (x : Nat) (b : Bool) : Clause → Option Clause
+  | [] => some []
+  | l :: ls =>
+    if l.1 = x then
+      if l.2 = b then none else restrictClause x b ls
+    else
+      (restrictClause x b ls).map (fun tail => l :: tail)
+
+def evalResidual (v : Valuation) : Option Clause → Bool
+  | none => true
+  | some c => evalClause v c
+
+def restrictCNF (x : Nat) (b : Bool) : CNF → CNF
+  | [] => []
+  | c :: cs =>
+    match restrictClause x b c with
+    | none => restrictCNF x b cs
+    | some d => d :: restrictCNF x b cs
+
+theorem restrict_clause_correct (v : Valuation) (x : Nat) (b : Bool) (c : Clause) :
+    evalResidual v (restrictClause x b c) = evalClause (assign v x b) c := by
+  induction c with
+  | nil => rfl
+  | cons l ls ih =>
+    obtain ⟨y,s⟩ := l
+    by_cases h : y = x
+    · subst y
+      cases s <;> cases b <;>
+        simp [restrictClause, evalClause, evalLiteral, assign, evalResidual, ih]
+    · cases ht : restrictClause x b ls with
+      | none =>
+        rw [ht] at ih
+        cases s <;> simp [restrictClause, evalClause, evalLiteral, assign, h, ht, evalResidual] at ih ⊢ <;>
+          simp [← ih]
+      | some d =>
+        rw [ht] at ih
+        cases s <;> simp [restrictClause, evalClause, evalLiteral, assign, h, ht, evalResidual] at ih ⊢ <;>
+          rw [ih]
+
+theorem restrict_cnf_correct (v : Valuation) (x : Nat) (b : Bool) (f : CNF) :
+    evalCNF v (restrictCNF x b f) = evalCNF (assign v x b) f := by
+  induction f with
+  | nil => rfl
+  | cons c cs ih =>
+    have hc := restrict_clause_correct v x b c
+    cases h : restrictClause x b c with
+    | none =>
+      rw [h] at hc
+      change true = evalClause (assign v x b) c at hc
+      simp [restrictCNF, h, evalCNF, ← hc, ih]
+    | some d =>
+      rw [h] at hc
+      change evalClause v d = evalClause (assign v x b) c at hc
+      simp [restrictCNF, h, evalCNF, hc, ih]
+
+def Sat (f : CNF) : Prop := ∃ v : Valuation, evalCNF v f = true
+
+theorem sat_split (f : CNF) (x : Nat) :
+    Sat f ↔ Sat (restrictCNF x false f) ∨ Sat (restrictCNF x true f) := by
+  constructor
+  · intro ⟨v,hv⟩
+    have he : assign v x (v x) = v := by
+      funext y
+      by_cases h : y = x
+      · subst y; simp [assign]
+      · simp [assign, h]
+    have hr := restrict_cnf_correct v x (v x) f
+    rw [he, hv] at hr
+    cases h : v x with
+    | false =>
+      rw [h] at hr
+      exact Or.inl ⟨v,hr⟩
+    | true =>
+      rw [h] at hr
+      exact Or.inr ⟨v,hr⟩
+  · intro h
+    cases h with
+    | inl hl =>
+      obtain ⟨v,hv⟩ := hl
+      exact ⟨assign v x false, (restrict_cnf_correct v x false f).symm.trans hv⟩
+    | inr hr =>
+      obtain ⟨v,hv⟩ := hr
+      exact ⟨assign v x true, (restrict_cnf_correct v x true f).symm.trans hv⟩
+
+def dedup : List CNF → List CNF
+  | [] => []
+  | f :: fs => if f ∈ fs then dedup fs else f :: dedup fs
+
+theorem mem_dedup (f : CNF) (fs : List CNF) :
+    f ∈ dedup fs ↔ f ∈ fs := by
+  induction fs with
+  | nil => rfl
+  | cons g gs ih =>
+    by_cases h : g ∈ gs
+    · simp only [dedup, if_pos h, ih, List.mem_cons]
+      constructor
+      · exact Or.inr
+      · intro hm
+        cases hm with
+        | inl he => subst f; exact h
+        | inr ht => exact ht
+    · simp [dedup, h, ih]
+
+def FrontierSat (fs : List CNF) : Prop := ∃ f, f ∈ fs ∧ Sat f
+
+theorem dedup_sat (fs : List CNF) : FrontierSat (dedup fs) ↔ FrontierSat fs := by
+  constructor
+  · intro ⟨f,hm,hs⟩
+    exact ⟨f,(mem_dedup f fs).mp hm,hs⟩
+  · intro ⟨f,hm,hs⟩
+    exact ⟨f,(mem_dedup f fs).mpr hm,hs⟩
+
+#print axioms restrict_clause_correct
+#print axioms restrict_cnf_correct
+#print axioms sat_split
+#print axioms mem_dedup
+#print axioms dedup_sat
+
+end ResidualSAT
