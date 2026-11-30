@@ -654,49 +654,51 @@ inductive Action where
   | branch (x : Nat)
   | stuck
 
+def branchFrom : List Nat → Action
+  | x :: _ => .branch x
+  | [] => .stuck
+
+def selectFallback : Expr → Action
+  | .conj a b =>
+    if disjointCheck (vars a) (vars b) then .split a b
+    else branchFrom (vars (.conj a b))
+  | e => branchFrom (vars e)
+
 def selectAction (e : Expr) : Action :=
   if checkDecomposable e then .terminal (decideSat e)
-  else
-    match e with
-    | .conj a b =>
-      if disjointCheck (vars a) (vars b) then .split a b
-      else match vars e with
-           | x :: _ => .branch x
-           | [] => .stuck
-    | _ =>
-      match vars e with
-      | x :: _ => .branch x
-      | [] => .stuck
+  else selectFallback e
 
 def Action.Valid (e : Expr) : Action → Prop
   | .terminal b => b = true ↔ Sat e
   | .split a b => Sat e ↔ Sat a ∧ Sat b
   | .branch _ | .stuck => True
 
+private theorem branch_from_valid (e : Expr) (xs : List Nat) :
+    (branchFrom xs).Valid e := by
+  cases xs <;> exact True.intro
+
+private theorem fallback_valid (e : Expr) : (selectFallback e).Valid e := by
+  cases e with
+  | conj a b =>
+    change (if disjointCheck (vars a) (vars b) = true then Action.split a b
+      else branchFrom (vars (.conj a b))).Valid (.conj a b)
+    by_cases hd : disjointCheck (vars a) (vars b) = true
+    · rw [if_pos hd]
+      exact conjunction_sat_iff a b ((disjoint_correct _ _).mp hd)
+    · rw [if_neg hd]
+      exact branch_from_valid _ _
+  | bot => exact branch_from_valid _ _
+  | top => exact branch_from_valid _ _
+  | lit x p => exact branch_from_valid _ _
+  | disj a b => exact branch_from_valid _ _
+
 theorem select_action_valid (e : Expr) : (selectAction e).Valid e := by
+  unfold selectAction
   by_cases h : checkDecomposable e = true
-  · rw [selectAction, if_pos h]
+  · rw [if_pos h]
     exact decide_correct e ((check_decomposable_correct e).mp h)
-  · rw [selectAction, if_neg h]
-    cases e with
-    | conj a b =>
-      change (if disjointCheck (vars a) (vars b) = true then Action.split a b
-        else match vars (.conj a b) with
-             | x :: _ => Action.branch x
-             | [] => Action.stuck).Valid (.conj a b)
-      by_cases hd : disjointCheck (vars a) (vars b) = true
-      · rw [if_pos hd]
-        exact conjunction_sat_iff a b ((disjoint_correct _ _).mp hd)
-      · rw [if_neg hd]
-        cases vars (.conj a b) <;> exact True.intro
-    | bot => exact True.intro
-    | top => exact True.intro
-    | lit x p => exact True.intro
-    | disj a b =>
-      change (match vars (.disj a b) with
-        | x :: _ => Action.branch x
-        | [] => Action.stuck).Valid (.disj a b)
-      cases vars (.disj a b) <;> exact True.intro
+  · rw [if_neg h]
+    exact fallback_valid e
 
 def solveDynamic : Nat → Expr → Option Bool
   | 0, e => if checkDecomposable e then some (decideSat e) else none
