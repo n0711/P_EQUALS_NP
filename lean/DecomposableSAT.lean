@@ -955,4 +955,191 @@ theorem potential_node_bound (e : Expr) : potential e ≤ 2 * nodes e := by
 #print axioms total_correct
 #print axioms potential_node_bound
 
+/- Exact full-recursion cost model, plus a CNF obstruction for the current
+first-occurrence branching and constant-only simplification strategy. -/
+def countedDynamic : Nat → Expr → Nat × Option Bool
+  | 0, e => (1, solveDynamic 0 e)
+  | n+1, e =>
+    match selectAction e with
+    | .terminal b => (1, some b)
+    | .stuck => (1, none)
+    | .split a b =>
+      let l := countedDynamic n a
+      let r := countedDynamic n b
+      (1 + l.1 + r.1, combineAnswers l.2 r.2)
+    | .branch x =>
+      let l := countedDynamic n (simplify (restrict x false e))
+      let r := countedDynamic n (simplify (restrict x true e))
+      (1 + l.1 + r.1, combineBranches l.2 r.2)
+
+theorem counted_dynamic_correct (n : Nat) (e : Expr) :
+    (countedDynamic n e).2 = solveDynamic n e := by
+  induction n generalizing e with
+  | zero => rfl
+  | succ n ih =>
+    cases h : selectAction e <;> simp [countedDynamic,solveDynamic,h,ih]
+
+theorem counted_upper (n : Nat) (e : Expr) :
+    (countedDynamic n e).1 + 1 ≤ 2^(n+1) := by
+  induction n generalizing e with
+  | zero => rfl
+  | succ n ih =>
+    cases h : selectAction e with
+    | terminal b =>
+      simp only [countedDynamic,h]
+      have hp : 1 ≤ 2^(n+1) := Nat.one_le_pow _ _ (by decide)
+      rw [Nat.pow_succ]
+      omega
+    | stuck =>
+      simp only [countedDynamic,h]
+      have hp : 1 ≤ 2^(n+1) := Nat.one_le_pow _ _ (by decide)
+      rw [Nat.pow_succ]
+      omega
+    | split a b =>
+      simp only [countedDynamic,h]
+      have ha := ih a
+      have hb := ih b
+      rw [Nat.pow_succ]
+      omega
+    | branch x =>
+      simp only [countedDynamic,h]
+      have ha := ih (simplify (restrict x false e))
+      have hb := ih (simplify (restrict x true e))
+      rw [Nat.pow_succ]
+      omega
+
+-- All clauses contain variable zero, so the top-level conjunction cannot
+-- be split. Each extra clause is a tautology the current simplifier misses.
+def paddedClause (i : Nat) : Expr :=
+  .disj (.lit (i+1) true) (.disj (.lit (i+1) false) (.lit 0 true))
+
+def paddedFamily : Nat → Expr
+  | 0 => .lit 0 true
+  | n+1 => .conj (paddedClause n) (paddedFamily n)
+
+theorem padded_size (n : Nat) : nodes (paddedFamily n) = 6*n+1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp [paddedFamily,paddedClause,nodes,ih]
+    omega
+
+theorem padded_zero_mem (n : Nat) : 0 ∈ vars (paddedFamily n) := by
+  induction n with
+  | zero => simp [paddedFamily,vars]
+  | succ n ih => simp [paddedFamily,paddedClause,vars]
+
+theorem padded_vars_le (n y : Nat) (h : y ∈ vars (paddedFamily n)) :
+    y ≤ n := by
+  induction n with
+  | zero =>
+    have he : y = 0 := by simpa [paddedFamily,vars] using h
+    omega
+  | succ n ih =>
+    change y ∈ vars (paddedClause n) ++ vars (paddedFamily n) at h
+    rcases List.mem_append.mp h with hl | hr
+    · simp [paddedClause,vars] at hl
+      rcases hl with he | he | he <;> omega
+    · have hh := ih hr
+      omega
+
+theorem restrict_absent (x : Nat) (b : Bool) (e : Expr)
+    (h : x ∉ vars e) : restrict x b e = e := by
+  induction e with
+  | bot => rfl
+  | top => rfl
+  | lit y p =>
+    have hn : y ≠ x := by
+      intro he
+      subst y
+      exact h (by simp [vars])
+    simp [restrict,hn]
+  | conj a c ia ic =>
+    have ha : x ∉ vars a := fun hm => h (List.mem_append.mpr (Or.inl hm))
+    have hc : x ∉ vars c := fun hm => h (List.mem_append.mpr (Or.inr hm))
+    simp [restrict,ia ha,ic hc]
+  | disj a c ia ic =>
+    have ha : x ∉ vars a := fun hm => h (List.mem_append.mpr (Or.inl hm))
+    have hc : x ∉ vars c := fun hm => h (List.mem_append.mpr (Or.inr hm))
+    simp [restrict,ia ha,ic hc]
+
+theorem padded_simplify (n : Nat) : simplify (paddedFamily n) = paddedFamily n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    change smartAnd (simplify (paddedClause n)) (simplify (paddedFamily n)) =
+      .conj (paddedClause n) (paddedFamily n)
+    rw [ih]
+    cases n <;> rfl
+
+theorem padded_overlap (n : Nat) :
+    disjointCheck (vars (paddedClause n)) (vars (paddedFamily n)) = false := by
+  cases h : disjointCheck (vars (paddedClause n)) (vars (paddedFamily n)) with
+  | false => rfl
+  | true =>
+    exfalso
+    exact (disjoint_correct _ _).mp h 0 (by simp [paddedClause,vars]) (padded_zero_mem n)
+
+theorem padded_action (n : Nat) :
+    selectAction (paddedFamily (n+1)) = .branch (n+1) := by
+  have hc : checkDecomposable (paddedFamily (n+1)) = false := by
+    simp [paddedFamily,checkDecomposable,padded_overlap]
+  unfold selectAction
+  simp only [hc, Bool.false_eq_true, if_false]
+  change (if disjointCheck (vars (paddedClause n)) (vars (paddedFamily n)) = true then
+    Action.split (paddedClause n) (paddedFamily n)
+    else branchFrom (vars (.conj (paddedClause n) (paddedFamily n)))) = .branch (n+1)
+  simp [padded_overlap,vars,paddedClause,branchFrom]
+
+theorem padded_branch (n : Nat) (b : Bool) :
+    simplify (restrict (n+1) b (paddedFamily (n+1))) = paddedFamily n := by
+  have hn : n+1 ∉ vars (paddedFamily n) := by
+    intro hm
+    have hh := padded_vars_le n (n+1) hm
+    omega
+  have h0 : 0 ≠ n+1 := by omega
+  have hh : simplify (restrict (n+1) b (paddedClause n)) = .top := by
+    cases b <;> simp [paddedClause,restrict,constantExpr,simplify,smartOr,h0]
+  change smartAnd (simplify (restrict (n+1) b (paddedClause n)))
+    (simplify (restrict (n+1) b (paddedFamily n))) = paddedFamily n
+  rw [hh,restrict_absent _ _ _ hn,padded_simplify]
+  cases n <;> rfl
+
+theorem padded_exact_calls (n fuel : Nat) (h : n ≤ fuel) :
+    (countedDynamic fuel (paddedFamily n)).1 + 1 = 2^(n+1) := by
+  induction n generalizing fuel with
+  | zero =>
+    cases fuel <;> rfl
+  | succ n ih =>
+    cases fuel with
+    | zero => omega
+    | succ k =>
+      have hk : n ≤ k := by omega
+      have hc := ih k hk
+      simp only [countedDynamic,padded_action,padded_branch]
+      rw [Nat.pow_succ]
+      omega
+
+theorem padded_total_calls (n : Nat) :
+    (countedDynamic (potential (paddedFamily n)) (paddedFamily n)).1 + 1 = 2^(n+1) := by
+  apply padded_exact_calls
+  induction n with
+  | zero => decide
+  | succ n ih =>
+    simp only [paddedFamily,paddedClause,potential]
+    omega
+
+#print axioms counted_dynamic_correct
+#print axioms counted_upper
+#print axioms padded_size
+#print axioms padded_zero_mem
+#print axioms padded_vars_le
+#print axioms restrict_absent
+#print axioms padded_simplify
+#print axioms padded_overlap
+#print axioms padded_action
+#print axioms padded_branch
+#print axioms padded_exact_calls
+#print axioms padded_total_calls
+
 end DecomposableSAT
