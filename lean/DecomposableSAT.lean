@@ -455,4 +455,148 @@ theorem gadget_family_size (n : Nat) : nodes (gadgetFamily n) = 8*n+1 := by
 #print axioms family_backdoor_lower_bound
 #print axioms gadget_family_size
 
+/- Static recursive splitting of syntactically exposed independent conjunctions.
+   The selector supplies local backdoors. No graph partition or dynamic splitting
+   inside a backdoor search is claimed here. -/
+def combineAnswers (a b : Option Bool) : Option Bool :=
+  match a, b with
+  | some x, some y => some (x && y)
+  | _, _ => none
+
+def solveLocal (choose : Expr → List Nat) : Expr → Option Bool
+  | .conj a b =>
+    if disjointCheck (vars a) (vars b) then
+      combineAnswers (solveLocal choose a) (solveLocal choose b)
+    else solveBackdoor (choose (.conj a b)) (.conj a b)
+  | e => solveBackdoor (choose e) e
+
+theorem local_sound (choose : Expr → List Nat) (e : Expr) (b : Bool)
+    (h : solveLocal choose e = some b) : b = true ↔ Sat e := by
+  induction e generalizing b with
+  | bot => exact backdoor_sound _ _ _ h
+  | top => exact backdoor_sound _ _ _ h
+  | lit x p => exact backdoor_sound _ _ _ h
+  | disj a c ia ic => exact backdoor_sound _ _ _ h
+  | conj a c ia ic =>
+    by_cases hd : disjointCheck (vars a) (vars c) = true
+    · simp only [solveLocal, hd, if_true] at h
+      cases ha : solveLocal choose a with
+      | none => simp [combineAnswers,ha] at h
+      | some x =>
+        cases hc : solveLocal choose c with
+        | none => simp [combineAnswers,ha,hc] at h
+        | some y =>
+          simp [combineAnswers,ha,hc] at h
+          subst b
+          rw [Bool.and_eq_true, ia _ ha, ic _ hc,
+            conjunction_sat_iff a c ((disjoint_correct _ _).mp hd)]
+    · simp [solveLocal,hd] at h
+      exact backdoor_sound _ _ _ h
+
+-- Full assignment-leaf budget: counts all leaves of each proposed local search.
+-- Not a runtime claim; the actual solver may fail early.
+def leafBudget (choose : Expr → List Nat) : Expr → Nat
+  | .conj a b =>
+    if disjointCheck (vars a) (vars b) then
+      leafBudget choose a + leafBudget choose b
+    else 2 ^ (choose (.conj a b)).length
+  | e => 2 ^ (choose e).length
+
+def firstPivot (e : Expr) : List Nat := (vars e).take 1
+
+theorem gadget_vars (i : Nat) : vars (gadget i) = [3*i,3*i+1,3*i,3*i+2] := rfl
+
+theorem family_vars_below (n x : Nat) (h : x ∈ vars (gadgetFamily n)) :
+    x < 3*n := by
+  induction n with
+  | zero => simp [gadgetFamily,vars] at h
+  | succ n ih =>
+    change x ∈ vars (gadget n) ++ vars (gadgetFamily n) at h
+    rcases List.mem_append.mp h with hg | hf
+    · rw [gadget_vars] at hg
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
+      rcases hg with he | he | he | he <;> omega
+    · have ht := ih hf
+      omega
+
+theorem gadget_independent (n : Nat) :
+    disjointCheck (vars (gadget n)) (vars (gadgetFamily n)) = true := by
+  apply (disjoint_correct _ _).mpr
+  intro x hx hy
+  have hh := family_vars_below n x hy
+  rw [gadget_vars] at hx
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at hx
+  rcases hx with he | he | he | he <;> omega
+
+theorem gadget_local_result (i : Nat) :
+    solveLocal firstPivot (gadget i) = some true := by
+  have h1 : 3*i+1 ≠ 3*i := by omega
+  have h2 : 3*i+2 ≠ 3*i := by omega
+  have h3 : 3*i+1 ≠ 3*i+2 := by omega
+  simp [gadget,solveLocal,firstPivot,vars,disjointCheck,solveBackdoor,
+    restrict,constantExpr,checkDecomposable,decideSat,h1,h2,h3]
+
+theorem gadget_local_budget (i : Nat) :
+    leafBudget firstPivot (gadget i) = 2 := by
+  simp [gadget,leafBudget,firstPivot,vars,disjointCheck]
+
+theorem family_local_result (n : Nat) :
+    solveLocal firstPivot (gadgetFamily n) = some true := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp [gadgetFamily,solveLocal,gadget_independent n,
+      gadget_local_result n,ih,combineAnswers]
+
+theorem family_local_budget (n : Nat) :
+    leafBudget firstPivot (gadgetFamily n) = 2*n+1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp [gadgetFamily,leafBudget,gadget_independent n,gadget_local_budget n,ih]
+    omega
+
+-- One extra clause joins all gadgets through their pivots.
+def linkClause : Nat → Expr
+  | 0 => .bot
+  | n+1 => .disj (.lit (3*n) true) (linkClause n)
+
+def linkedFamily (n : Nat) : Expr := .conj (gadgetFamily n) (linkClause n)
+
+theorem linked_root_overlap (n : Nat) :
+    disjointCheck (vars (gadgetFamily (n+1))) (vars (linkClause (n+1))) = false := by
+  cases h : disjointCheck (vars (gadgetFamily (n+1))) (vars (linkClause (n+1))) with
+  | false => rfl
+  | true =>
+    have hd := (disjoint_correct _ _).mp h
+    exfalso
+    apply hd (3*n)
+    · simp [gadgetFamily,vars,gadget]
+    · simp [linkClause,vars]
+
+theorem linked_global_lower_bound (n : Nat) (xs : List Nat) (b : Bool)
+    (h : solveBackdoor xs (linkedFamily n) = some b) : n ≤ xs.length := by
+  have hd := backdoor_all_false xs _ b h
+  rw [linkedFamily, all_false_conj] at hd
+  exact pivot_cover_length n xs (family_requires_pivots n xs hd.1)
+
+theorem linked_local_lower_bound (choose : Expr → List Nat) (n : Nat) (b : Bool)
+    (h : solveLocal choose (linkedFamily (n+1)) = some b) :
+    n+1 ≤ (choose (linkedFamily (n+1))).length := by
+  have hh : solveBackdoor (choose (linkedFamily (n+1))) (linkedFamily (n+1)) = some b := by
+    simpa [linkedFamily,solveLocal,linked_root_overlap n] using h
+  exact linked_global_lower_bound (n+1) _ b hh
+
+#print axioms local_sound
+#print axioms gadget_vars
+#print axioms family_vars_below
+#print axioms gadget_independent
+#print axioms gadget_local_result
+#print axioms gadget_local_budget
+#print axioms family_local_result
+#print axioms family_local_budget
+#print axioms linked_root_overlap
+#print axioms linked_global_lower_bound
+#print axioms linked_local_lower_bound
+
 end DecomposableSAT
