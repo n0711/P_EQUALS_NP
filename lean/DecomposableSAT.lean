@@ -151,4 +151,158 @@ theorem overlap_counterexample :
 #print axioms decide_correct
 #print axioms counted_exact
 #print axioms overlap_counterexample
+/- A SAT-only compiler is no easier than the decision problem:
+   any correct Boolean decider can output a single constant node. -/
+def constantExpr (b : Bool) : Expr := if b then .top else .bot
+
+theorem constant_decomposable (b : Bool) : Decomposable (constantExpr b) := by
+  cases b <;> exact True.intro
+
+theorem constant_size (b : Bool) : nodes (constantExpr b) = 1 := by
+  cases b <;> rfl
+
+theorem constant_decision (b : Bool) : decideSat (constantExpr b) = b := by
+  cases b <;> rfl
+
+theorem compiler_to_decider (compile : Expr → Expr)
+    (hd : ∀ e, Decomposable (compile e))
+    (hs : ∀ e, Sat (compile e) ↔ Sat e) :
+    ∀ e, decideSat (compile e) = true ↔ Sat e :=
+  fun e => (decide_correct (compile e) (hd e)).trans (hs e)
+
+theorem decider_to_constant_compiler (d : Expr → Bool)
+    (h : ∀ e, d e = true ↔ Sat e) :
+    ∀ e, Decomposable (constantExpr (d e)) ∧
+      (Sat (constantExpr (d e)) ↔ Sat e) ∧
+      nodes (constantExpr (d e)) = 1 := by
+  intro e
+  have hd := constant_decomposable (d e)
+  refine ⟨hd, ?_, constant_size (d e)⟩
+  have hc := decide_correct (constantExpr (d e)) hd
+  rw [constant_decision] at hc
+  exact hc.symm.trans (h e)
+
+-- A constructive restriction operation for bounded backdoor search.
+def assign (v : Valuation) (x : Nat) (b : Bool) : Valuation :=
+  fun y => if y = x then b else v y
+
+def restrict (x : Nat) (b : Bool) : Expr → Expr
+  | .bot => .bot
+  | .top => .top
+  | .lit y p => if y = x then constantExpr (if p then b else !b) else .lit y p
+  | .conj a c => .conj (restrict x b a) (restrict x b c)
+  | .disj a c => .disj (restrict x b a) (restrict x b c)
+
+theorem restriction_correct (x : Nat) (b : Bool) (v : Valuation) (e : Expr) :
+    eval v (restrict x b e) = eval (assign v x b) e := by
+  induction e with
+  | bot => rfl
+  | top => rfl
+  | lit y p =>
+    by_cases h : y = x
+    · subst y
+      cases p <;> cases b <;> simp [restrict, constantExpr, eval, assign]
+    · simp [restrict, eval, assign, h]
+  | conj a c ia ic => simp [restrict, eval, ia, ic]
+  | disj a c ia ic => simp [restrict, eval, ia, ic]
+
+theorem restriction_sat_split (x : Nat) (e : Expr) :
+    Sat e ↔ Sat (restrict x false e) ∨ Sat (restrict x true e) := by
+  constructor
+  · intro ⟨v,h⟩
+    have he : assign v x (v x) = v := by
+      funext y
+      by_cases hy : y = x
+      · subst y; simp [assign]
+      · simp [assign,hy]
+    have hr := restriction_correct x (v x) v e
+    rw [he,h] at hr
+    cases hb : v x with
+    | false => rw [hb] at hr; exact Or.inl ⟨v,hr⟩
+    | true => rw [hb] at hr; exact Or.inr ⟨v,hr⟩
+  · intro h
+    rcases h with ⟨v,hv⟩ | ⟨v,hv⟩
+    · exact ⟨assign v x false, (restriction_correct x false v e).symm.trans hv⟩
+    · exact ⟨assign v x true, (restriction_correct x true v e).symm.trans hv⟩
+
+def disjointCheck : List Nat → List Nat → Bool
+  | [], _ => true
+  | x :: xs, ys => if x ∈ ys then false else disjointCheck xs ys
+
+theorem disjoint_correct (xs ys : List Nat) :
+    disjointCheck xs ys = true ↔ ∀ x, x ∈ xs → x ∉ ys := by
+  induction xs with
+  | nil => simp [disjointCheck]
+  | cons x xs ih =>
+    by_cases h : x ∈ ys
+    · simp only [disjointCheck, if_pos h]
+      constructor
+      · intro hf; cases hf
+      · intro hc
+        exact False.elim (hc x (by simp) h)
+    · simp only [disjointCheck, if_neg h]
+      constructor
+      · intro hc y hy
+        rcases List.mem_cons.mp hy with he | ht
+        · subst y; exact h
+        · exact (ih.mp hc) y ht
+      · intro hc
+        exact ih.mpr (fun y hy => hc y (List.mem_cons.mpr (Or.inr hy)))
+
+def checkDecomposable : Expr → Bool
+  | .bot | .top | .lit _ _ => true
+  | .conj a b => (checkDecomposable a && checkDecomposable b) && disjointCheck (vars a) (vars b)
+  | .disj a b => checkDecomposable a && checkDecomposable b
+
+theorem check_decomposable_correct (e : Expr) :
+    checkDecomposable e = true ↔ Decomposable e := by
+  induction e with
+  | bot => simp [checkDecomposable,Decomposable]
+  | top => simp [checkDecomposable,Decomposable]
+  | lit x p => simp [checkDecomposable,Decomposable]
+  | conj a b ia ib =>
+    simp only [checkDecomposable, Decomposable, Bool.and_eq_true, ia, ib, disjoint_correct]
+    exact ⟨fun h => ⟨h.1.1,h.1.2,h.2⟩, fun h => ⟨⟨h.1,h.2.1⟩,h.2.2⟩⟩
+  | disj a b ia ib => simp [checkDecomposable,Decomposable,ia,ib]
+
+-- The caller supplies a candidate strong backdoor.
+-- none means the proposed variables did not make all leaves decomposable.
+def solveBackdoor : List Nat → Expr → Option Bool
+  | [], e => if checkDecomposable e then some (decideSat e) else none
+  | x :: xs, e =>
+    match solveBackdoor xs (restrict x false e), solveBackdoor xs (restrict x true e) with
+    | some a, some b => some (a || b)
+    | _, _ => none
+
+theorem backdoor_sound (xs : List Nat) (e : Expr) (b : Bool)
+    (h : solveBackdoor xs e = some b) : b = true ↔ Sat e := by
+  induction xs generalizing e b with
+  | nil =>
+    by_cases hc : checkDecomposable e = true
+    · simp [solveBackdoor,hc] at h
+      subst b
+      exact decide_correct e ((check_decomposable_correct e).mp hc)
+    · simp [solveBackdoor,hc] at h
+  | cons x xs ih =>
+    cases h0 : solveBackdoor xs (restrict x false e) with
+    | none => simp [solveBackdoor,h0] at h
+    | some a =>
+      cases h1 : solveBackdoor xs (restrict x true e) with
+      | none => simp [solveBackdoor,h0,h1] at h
+      | some c =>
+        simp [solveBackdoor,h0,h1] at h
+        subst b
+        rw [Bool.or_eq_true, ih _ _ h0, ih _ _ h1, restriction_sat_split x e]
+
+#print axioms constant_decomposable
+#print axioms constant_size
+#print axioms constant_decision
+#print axioms compiler_to_decider
+#print axioms decider_to_constant_compiler
+#print axioms restriction_correct
+#print axioms restriction_sat_split
+#print axioms disjoint_correct
+#print axioms check_decomposable_correct
+#print axioms backdoor_sound
+
 end DecomposableSAT
