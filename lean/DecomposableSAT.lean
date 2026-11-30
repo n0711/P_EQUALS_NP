@@ -982,17 +982,17 @@ theorem counted_dynamic_correct (n : Nat) (e : Expr) :
 theorem counted_upper (n : Nat) (e : Expr) :
     (countedDynamic n e).1 + 1 ≤ 2^(n+1) := by
   induction n generalizing e with
-  | zero => rfl
+  | zero => exact Nat.le_refl _
   | succ n ih =>
     cases h : selectAction e with
     | terminal b =>
       simp only [countedDynamic,h]
-      have hp : 1 ≤ 2^(n+1) := Nat.one_le_pow _ _ (by decide)
+      have hp := ih Expr.bot
       rw [Nat.pow_succ]
       omega
     | stuck =>
       simp only [countedDynamic,h]
-      have hp : 1 ≤ 2^(n+1) := Nat.one_le_pow _ _ (by decide)
+      have hp := ih Expr.bot
       rw [Nat.pow_succ]
       omega
     | split a b =>
@@ -1089,7 +1089,8 @@ theorem padded_action (n : Nat) :
   change (if disjointCheck (vars (paddedClause n)) (vars (paddedFamily n)) = true then
     Action.split (paddedClause n) (paddedFamily n)
     else branchFrom (vars (.conj (paddedClause n) (paddedFamily n)))) = .branch (n+1)
-  simp [padded_overlap,vars,paddedClause,branchFrom]
+  simp only [padded_overlap, Bool.false_eq_true, if_false]
+  rfl
 
 theorem padded_branch (n : Nat) (b : Bool) :
     simplify (restrict (n+1) b (paddedFamily (n+1))) = paddedFamily n := by
