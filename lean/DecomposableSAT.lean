@@ -760,4 +760,199 @@ example : solveDynamic 16 (linkedFamily 3) = some true := by decide
 #print axioms select_action_valid
 #print axioms dynamic_sound
 
+/- Completeness via a strictly decreasing syntactic potential.
+   This bounds depth, not the number of visited states. -/
+def potential : Expr → Nat
+  | .bot | .top => 1
+  | .lit _ _ => 2
+  | .conj a b | .disj a b => potential a + potential b + 1
+
+theorem potential_positive (e : Expr) : 0 < potential e := by
+  cases e <;> simp [potential] <;> omega
+
+theorem restriction_potential (x : Nat) (b : Bool) (e : Expr) :
+    potential (restrict x b e) ≤ potential e := by
+  induction e with
+  | bot => exact Nat.le_refl _
+  | top => exact Nat.le_refl _
+  | lit y p =>
+    by_cases h : y = x
+    · cases p <;> cases b <;> simp [restrict,h,constantExpr,potential]
+    · simp [restrict,h,potential]
+  | conj a c ia ic =>
+    simp only [restrict,potential]
+    omega
+  | disj a c ia ic =>
+    simp only [restrict,potential]
+    omega
+
+theorem restriction_strict (x : Nat) (b : Bool) (e : Expr)
+    (h : x ∈ vars e) : potential (restrict x b e) < potential e := by
+  induction e with
+  | bot => simp [vars] at h
+  | top => simp [vars] at h
+  | lit y p =>
+    have he : x = y := by simpa [vars] using h
+    subst y
+    cases p <;> cases b <;> simp [restrict,constantExpr,potential]
+  | conj a c ia ic =>
+    change x ∈ vars a ++ vars c at h
+    simp only [restrict,potential]
+    rcases List.mem_append.mp h with ha | hc
+    · have h1 := ia ha
+      have h2 := restriction_potential x b c
+      omega
+    · have h1 := restriction_potential x b a
+      have h2 := ic hc
+      omega
+  | disj a c ia ic =>
+    change x ∈ vars a ++ vars c at h
+    simp only [restrict,potential]
+    rcases List.mem_append.mp h with ha | hc
+    · have h1 := ia ha
+      have h2 := restriction_potential x b c
+      omega
+    · have h1 := restriction_potential x b a
+      have h2 := ic hc
+      omega
+
+theorem smart_and_potential (a b : Expr) :
+    potential (smartAnd a b) ≤ potential a + potential b + 1 := by
+  cases a <;> cases b <;> simp [smartAnd,potential] <;> omega
+
+theorem smart_or_potential (a b : Expr) :
+    potential (smartOr a b) ≤ potential a + potential b + 1 := by
+  cases a <;> cases b <;> simp [smartOr,potential] <;> omega
+
+theorem simplify_potential (e : Expr) :
+    potential (simplify e) ≤ potential e := by
+  induction e with
+  | bot => exact Nat.le_refl _
+  | top => exact Nat.le_refl _
+  | lit x p => exact Nat.le_refl _
+  | conj a b ia ib =>
+    have hh := smart_and_potential (simplify a) (simplify b)
+    change potential (smartAnd (simplify a) (simplify b)) ≤ potential a + potential b + 1
+    omega
+  | disj a b ia ib =>
+    have hh := smart_or_potential (simplify a) (simplify b)
+    change potential (smartOr (simplify a) (simplify b)) ≤ potential a + potential b + 1
+    omega
+
+theorem empty_vars_check (e : Expr) (h : vars e = []) :
+    checkDecomposable e = true := by
+  induction e with
+  | bot => rfl
+  | top => rfl
+  | lit x p => simp [vars] at h
+  | conj a b ia ib =>
+    change vars a ++ vars b = [] at h
+    have hh : vars a = [] ∧ vars b = [] := by simpa using h
+    simp [checkDecomposable,ia hh.1,ib hh.2,hh.1,disjointCheck]
+  | disj a b ia ib =>
+    change vars a ++ vars b = [] at h
+    have hh : vars a = [] ∧ vars b = [] := by simpa using h
+    simp [checkDecomposable,ia hh.1,ib hh.2]
+
+def Action.Progress (e : Expr) : Action → Prop
+  | .terminal _ => True
+  | .split a b => potential a < potential e ∧ potential b < potential e
+  | .branch x => x ∈ vars e
+  | .stuck => False
+
+private theorem branch_progress (e : Expr) (xs : List Nat)
+    (he : xs = vars e) (hne : xs ≠ []) : (branchFrom xs).Progress e := by
+  cases xs with
+  | nil => exact False.elim (hne rfl)
+  | cons x xs =>
+    change x ∈ vars e
+    rw [← he]
+    exact List.Mem.head xs
+
+private theorem fallback_progress (e : Expr) (h : vars e ≠ []) :
+    (selectFallback e).Progress e := by
+  cases e with
+  | bot => exact False.elim (h rfl)
+  | top => exact False.elim (h rfl)
+  | lit x p =>
+    change x ∈ vars (.lit x p)
+    exact List.Mem.head []
+  | disj a b =>
+    exact branch_progress (.disj a b) _ rfl h
+  | conj a b =>
+    change (if disjointCheck (vars a) (vars b) = true then Action.split a b
+      else branchFrom (vars (.conj a b))).Progress (.conj a b)
+    by_cases hd : disjointCheck (vars a) (vars b) = true
+    · rw [if_pos hd]
+      change potential a < potential a + potential b + 1 ∧
+        potential b < potential a + potential b + 1
+      omega
+    · rw [if_neg hd]
+      exact branch_progress _ _ rfl h
+
+theorem action_progress (e : Expr) : (selectAction e).Progress e := by
+  unfold selectAction
+  by_cases h : checkDecomposable e = true
+  · rw [if_pos h]
+    exact True.intro
+  · rw [if_neg h]
+    exact fallback_progress e (fun he => h (empty_vars_check e he))
+
+theorem dynamic_complete (n : Nat) (e : Expr) (h : potential e ≤ n) :
+    ∃ b, solveDynamic n e = some b := by
+  induction n generalizing e with
+  | zero =>
+    have hp := potential_positive e
+    omega
+  | succ n ih =>
+    have hp := action_progress e
+    cases ha : selectAction e with
+    | terminal b => exact ⟨b,by simp [solveDynamic,ha]⟩
+    | stuck =>
+      rw [ha] at hp
+      exact False.elim hp
+    | split a b =>
+      rw [ha] at hp
+      change potential a < potential e ∧ potential b < potential e at hp
+      obtain ⟨x,hx⟩ := ih a (by omega)
+      obtain ⟨y,hy⟩ := ih b (by omega)
+      exact ⟨x && y,by simp [solveDynamic,ha,combineAnswers,hx,hy]⟩
+    | branch x =>
+      rw [ha] at hp
+      change x ∈ vars e at hp
+      have h0 := restriction_strict x false e hp
+      have h1 := restriction_strict x true e hp
+      have s0 := simplify_potential (restrict x false e)
+      have s1 := simplify_potential (restrict x true e)
+      obtain ⟨a,ha0⟩ := ih (simplify (restrict x false e)) (by omega)
+      obtain ⟨b,ha1⟩ := ih (simplify (restrict x true e)) (by omega)
+      exact ⟨a || b,by simp [solveDynamic,ha,combineBranches,ha0,ha1]⟩
+
+def solveTotal (e : Expr) : Bool := (solveDynamic (potential e) e).getD false
+
+theorem total_correct (e : Expr) : solveTotal e = true ↔ Sat e := by
+  obtain ⟨b,hb⟩ := dynamic_complete (potential e) e (Nat.le_refl _)
+  have hc := dynamic_sound (potential e) e b hb
+  simpa [solveTotal,hb] using hc
+
+theorem potential_node_bound (e : Expr) : potential e ≤ 2 * nodes e := by
+  induction e with
+  | bot => decide
+  | top => decide
+  | lit x p => decide
+  | conj a b ia ib => simp only [potential,nodes]; omega
+  | disj a b ia ib => simp only [potential,nodes]; omega
+
+#print axioms potential_positive
+#print axioms restriction_potential
+#print axioms restriction_strict
+#print axioms smart_and_potential
+#print axioms smart_or_potential
+#print axioms simplify_potential
+#print axioms empty_vars_check
+#print axioms action_progress
+#print axioms dynamic_complete
+#print axioms total_correct
+#print axioms potential_node_bound
+
 end DecomposableSAT
