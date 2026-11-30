@@ -11,6 +11,7 @@ inductive Expr where
   | lit (x : Nat) (positive : Bool)
   | conj (a b : Expr)
   | disj (a b : Expr)
+  deriving DecidableEq
 
 def vars : Expr → List Nat
   | .bot | .top => []
@@ -1142,5 +1143,190 @@ theorem padded_total_calls (n : Nat) :
 #print axioms padded_branch
 #print axioms padded_exact_calls
 #print axioms padded_total_calls
+
+/- Identical-branch elimination: compare full residual syntax, not hashes.
+   This counts recursive state visits, not the cost of equality checks. -/
+theorem combine_same (a : Option Bool) : combineBranches a a = a := by
+  cases a with
+  | none => rfl
+  | some b => cases b <;> rfl
+
+def countedMerged : Nat → Expr → Nat × Option Bool
+  | 0, e => (1, solveDynamic 0 e)
+  | n+1, e =>
+    match selectAction e with
+    | .terminal b => (1, some b)
+    | .stuck => (1, none)
+    | .split a b =>
+      let l := countedMerged n a
+      let r := countedMerged n b
+      (1 + l.1 + r.1, combineAnswers l.2 r.2)
+    | .branch x =>
+      let a := simplify (restrict x false e)
+      let b := simplify (restrict x true e)
+      if a = b then
+        let l := countedMerged n a
+        (1 + l.1, l.2)
+      else
+        let l := countedMerged n a
+        let r := countedMerged n b
+        (1 + l.1 + r.1, combineBranches l.2 r.2)
+
+theorem merged_correct (n : Nat) (e : Expr) :
+    (countedMerged n e).2 = solveDynamic n e := by
+  induction n generalizing e with
+  | zero => rfl
+  | succ n ih =>
+    cases h : selectAction e with
+    | terminal b => simp [countedMerged,solveDynamic,h]
+    | stuck => simp [countedMerged,solveDynamic,h]
+    | split a b => simp [countedMerged,solveDynamic,h,ih]
+    | branch x =>
+      simp only [countedMerged,solveDynamic,h]
+      split
+      · rename_i he
+        rw [← he,combine_same,ih]
+      · simp only [ih]
+
+def solveMerged (e : Expr) : Bool := ((countedMerged (potential e) e).2).getD false
+
+theorem merged_total_correct (e : Expr) : solveMerged e = true ↔ Sat e := by
+  unfold solveMerged
+  rw [merged_correct]
+  exact total_correct e
+
+theorem merged_padded_calls (n fuel : Nat) (h : n ≤ fuel) :
+    (countedMerged fuel (paddedFamily n)).1 = n+1 := by
+  induction n generalizing fuel with
+  | zero => cases fuel <;> rfl
+  | succ n ih =>
+    cases fuel with
+    | zero => omega
+    | succ k =>
+      have hk : n ≤ k := by omega
+      have hh := ih k hk
+      simp only [countedMerged,padded_action,padded_branch,if_pos rfl]
+      omega
+
+/- Certified tautology elimination: collect literal disjuncts only.
+   Conjunctive subtrees are ignored by this test, so no false positives
+   arise from finding complementary literals inside conjunctions. -/
+def orLits : Expr → List (Nat × Bool)
+  | .lit x p => [(x,p)]
+  | .disj a b => orLits a ++ orLits b
+  | _ => []
+
+theorem or_lit_true (v : Valuation) (e : Expr) (x : Nat) (p : Bool)
+    (h : (x,p) ∈ orLits e) (hv : v x = p) : eval v e = true := by
+  induction e with
+  | bot => cases h
+  | top => cases h
+  | conj a b ia ib => cases h
+  | lit y q =>
+    have he : (x,p) = (y,q) := by simpa [orLits] using h
+    injection he with hx hp
+    subst y
+    subst q
+    cases p <;> simp [eval,hv]
+  | disj a b ia ib =>
+    change (x,p) ∈ orLits a ++ orLits b at h
+    rcases List.mem_append.mp h with ha | hb
+    · simp [eval,ia ha]
+    · simp [eval,ib hb]
+
+def complementCheck : List (Nat × Bool) → Bool
+  | [] => false
+  | (x,p) :: ls =>
+    if (x,!p) ∈ ls then true else complementCheck ls
+
+theorem complement_witness (ls : List (Nat × Bool))
+    (h : complementCheck ls = true) :
+    ∃ x p, (x,p) ∈ ls ∧ (x,!p) ∈ ls := by
+  induction ls with
+  | nil => cases h
+  | cons l ls ih =>
+    obtain ⟨x,p⟩ := l
+    by_cases hm : (x,!p) ∈ ls
+    · exact ⟨x,p,List.Mem.head _,List.Mem.tail _ hm⟩
+    · have ht : complementCheck ls = true := by simpa [complementCheck,hm] using h
+      obtain ⟨y,q,hy,hq⟩ := ih ht
+      exact ⟨y,q,List.Mem.tail _ hy,List.Mem.tail _ hq⟩
+
+def tautCheck (e : Expr) : Bool := complementCheck (orLits e)
+
+theorem taut_check_sound (v : Valuation) (e : Expr)
+    (h : tautCheck e = true) : eval v e = true := by
+  obtain ⟨x,p,hp,hn⟩ := complement_witness (orLits e) h
+  cases he : v x <;> cases p
+  · exact or_lit_true v e x false hp he
+  · exact or_lit_true v e x false hn he
+  · exact or_lit_true v e x true hn he
+  · exact or_lit_true v e x true hp he
+
+def dropTautologies : Expr → Expr
+  | .conj a b => smartAnd (dropTautologies a) (dropTautologies b)
+  | .disj a b => if tautCheck (.disj a b) then .top else .disj a b
+  | e => e
+
+theorem drop_tautologies_correct (v : Valuation) (e : Expr) :
+    eval v (dropTautologies e) = eval v e := by
+  induction e with
+  | bot => rfl
+  | top => rfl
+  | lit x p => rfl
+  | conj a b ia ib => simp [dropTautologies,smart_and_correct,ia,ib,eval]
+  | disj a b ia ib =>
+    change eval v (if tautCheck (.disj a b) = true then .top else .disj a b) =
+      eval v (.disj a b)
+    by_cases h : tautCheck (.disj a b) = true
+    · rw [if_pos h]
+      exact (taut_check_sound v (.disj a b) h).symm
+    · rw [if_neg h]
+
+theorem drop_tautologies_sat (e : Expr) : Sat (dropTautologies e) ↔ Sat e := by
+  constructor
+  · intro ⟨v,h⟩
+    exact ⟨v,(drop_tautologies_correct v e).symm.trans h⟩
+  · intro ⟨v,h⟩
+    exact ⟨v,(drop_tautologies_correct v e).trans h⟩
+
+theorem padded_taut_check (n : Nat) : tautCheck (paddedClause n) = true := by
+  simp [paddedClause,tautCheck,orLits,complementCheck]
+
+theorem padded_preprocess (n : Nat) : dropTautologies (paddedFamily n) = .lit 0 true := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    change smartAnd (dropTautologies (paddedClause n)) (dropTautologies (paddedFamily n)) = .lit 0 true
+    have hh : dropTautologies (paddedClause n) = .top := by
+      change (if tautCheck (paddedClause n) = true then Expr.top else paddedClause n) = .top
+      rw [if_pos (padded_taut_check n)]
+    rw [hh,ih]
+    rfl
+
+def solvePreprocessed (e : Expr) : Bool := solveMerged (dropTautologies e)
+
+theorem preprocessed_correct (e : Expr) : solvePreprocessed e = true ↔ Sat e :=
+  (merged_total_correct (dropTautologies e)).trans (drop_tautologies_sat e)
+
+theorem preprocessed_padded_calls (n : Nat) :
+    (countedMerged (potential (dropTautologies (paddedFamily n)))
+      (dropTautologies (paddedFamily n))).1 = 1 := by
+  rw [padded_preprocess]
+  rfl
+
+#print axioms combine_same
+#print axioms merged_correct
+#print axioms merged_total_correct
+#print axioms merged_padded_calls
+#print axioms or_lit_true
+#print axioms complement_witness
+#print axioms taut_check_sound
+#print axioms drop_tautologies_correct
+#print axioms drop_tautologies_sat
+#print axioms padded_taut_check
+#print axioms padded_preprocess
+#print axioms preprocessed_correct
+#print axioms preprocessed_padded_calls
 
 end DecomposableSAT
