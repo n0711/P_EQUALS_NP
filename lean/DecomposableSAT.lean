@@ -939,7 +939,7 @@ theorem potential_node_bound (e : Expr) : potential e ≤ 2 * nodes e := by
   induction e with
   | bot => decide
   | top => decide
-  | lit x p => decide
+  | lit x p => exact Nat.le_refl 2
   | conj a b ia ib => simp only [potential,nodes]; omega
   | disj a b ia ib => simp only [potential,nodes]; omega
 
