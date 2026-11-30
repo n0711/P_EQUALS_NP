@@ -358,15 +358,17 @@ theorem backdoor_all_false (xs : List Nat) (e : Expr) (b : Bool)
 
 theorem gadget_requires_pivot (xs : List Nat) (i : Nat)
     (hd : Decomposable (allFalse xs (gadget i))) : 3*i ∈ xs := by
-  by_contra hn
-  unfold gadget at hd
-  rw [all_false_conj, all_false_disj, all_false_disj,
-    all_false_unassigned xs (3*i) true hn,
-    all_false_unassigned xs (3*i) false hn] at hd
-  have hh := hd.2.2 (3*i)
-  apply hh
-  · simp [vars]
-  · simp [vars]
+  by_cases hn : 3*i ∈ xs
+  · exact hn
+  · exfalso
+    unfold gadget at hd
+    rw [all_false_conj, all_false_disj, all_false_disj,
+      all_false_unassigned xs (3*i) true hn,
+      all_false_unassigned xs (3*i) false hn] at hd
+    have hh := hd.2.2 (3*i)
+    apply hh
+    · simp [vars]
+    · simp [vars]
 
 theorem family_requires_pivots (n : Nat) (xs : List Nat)
     (hd : Decomposable (allFalse xs (gadgetFamily n))) :
