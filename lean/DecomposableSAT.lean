@@ -674,20 +674,29 @@ def Action.Valid (e : Expr) : Action → Prop
   | .branch _ | .stuck => True
 
 theorem select_action_valid (e : Expr) : (selectAction e).Valid e := by
-  unfold selectAction
-  split
-  · rename_i h
+  by_cases h : checkDecomposable e = true
+  · rw [selectAction, if_pos h]
     exact decide_correct e ((check_decomposable_correct e).mp h)
-  · cases e with
+  · rw [selectAction, if_neg h]
+    cases e with
     | conj a b =>
-      split
-      · rename_i h
-        exact conjunction_sat_iff a b ((disjoint_correct _ _).mp h)
-      · split <;> exact True.intro
-    | bot => split <;> exact True.intro
-    | top => split <;> exact True.intro
-    | lit x p => split <;> exact True.intro
-    | disj a b => split <;> exact True.intro
+      change (if disjointCheck (vars a) (vars b) = true then Action.split a b
+        else match vars (.conj a b) with
+             | x :: _ => Action.branch x
+             | [] => Action.stuck).Valid (.conj a b)
+      by_cases hd : disjointCheck (vars a) (vars b) = true
+      · rw [if_pos hd]
+        exact conjunction_sat_iff a b ((disjoint_correct _ _).mp hd)
+      · rw [if_neg hd]
+        cases vars (.conj a b) <;> exact True.intro
+    | bot => exact True.intro
+    | top => exact True.intro
+    | lit x p => exact True.intro
+    | disj a b =>
+      change (match vars (.disj a b) with
+        | x :: _ => Action.branch x
+        | [] => Action.stuck).Valid (.disj a b)
+      cases vars (.disj a b) <;> exact True.intro
 
 def solveDynamic : Nat → Expr → Option Bool
   | 0, e => if checkDecomposable e then some (decideSat e) else none
