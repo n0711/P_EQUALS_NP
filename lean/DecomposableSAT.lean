@@ -305,4 +305,152 @@ theorem backdoor_sound (xs : List Nat) (e : Expr) (b : Bool)
 #print axioms check_decomposable_correct
 #print axioms backdoor_sound
 
+/- A lower bound for raw syntactic backdoors, without simplification.
+Each independent gadget has one repeated pivot and two private literals. -/
+def gadget (i : Nat) : Expr :=
+  .conj (.disj (.lit (3*i) true) (.lit (3*i+1) true))
+        (.disj (.lit (3*i) false) (.lit (3*i+2) true))
+
+def gadgetFamily : Nat → Expr
+  | 0 => .top
+  | n+1 => .conj (gadget n) (gadgetFamily n)
+
+def allFalse (xs : List Nat) (e : Expr) : Expr :=
+  match xs with
+  | [] => e
+  | x :: tail => allFalse tail (restrict x false e)
+
+theorem all_false_conj (xs : List Nat) (a b : Expr) :
+    allFalse xs (.conj a b) = .conj (allFalse xs a) (allFalse xs b) := by
+  induction xs generalizing a b with
+  | nil => rfl
+  | cons x xs ih =>
+    exact ih (restrict x false a) (restrict x false b)
+
+theorem all_false_disj (xs : List Nat) (a b : Expr) :
+    allFalse xs (.disj a b) = .disj (allFalse xs a) (allFalse xs b) := by
+  induction xs generalizing a b with
+  | nil => rfl
+  | cons x xs ih =>
+    exact ih (restrict x false a) (restrict x false b)
+
+theorem all_false_unassigned (xs : List Nat) (y : Nat) (p : Bool)
+    (h : y ∉ xs) : allFalse xs (.lit y p) = .lit y p := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    have hne : y ≠ x := fun he => h (List.mem_cons.mpr (Or.inl he))
+    have ht : y ∉ xs := fun hm => h (List.mem_cons.mpr (Or.inr hm))
+    simp only [allFalse, restrict, if_neg hne]
+    exact ih ht
+
+theorem backdoor_all_false (xs : List Nat) (e : Expr) (b : Bool)
+    (h : solveBackdoor xs e = some b) : Decomposable (allFalse xs e) := by
+  induction xs generalizing e b with
+  | nil =>
+    by_cases hc : checkDecomposable e = true
+    · exact (check_decomposable_correct e).mp hc
+    · simp [solveBackdoor,hc] at h
+  | cons x xs ih =>
+    cases h0 : solveBackdoor xs (restrict x false e) with
+    | none => simp [solveBackdoor,h0] at h
+    | some a => exact ih _ _ h0
+
+theorem gadget_requires_pivot (xs : List Nat) (i : Nat)
+    (hd : Decomposable (allFalse xs (gadget i))) : 3*i ∈ xs := by
+  by_contra hn
+  unfold gadget at hd
+  rw [all_false_conj, all_false_disj, all_false_disj,
+    all_false_unassigned xs (3*i) true hn,
+    all_false_unassigned xs (3*i) false hn] at hd
+  have hh := hd.2.2 (3*i)
+  apply hh
+  · simp [vars]
+  · simp [vars]
+
+theorem family_requires_pivots (n : Nat) (xs : List Nat)
+    (hd : Decomposable (allFalse xs (gadgetFamily n))) :
+    ∀ i, i < n → 3*i ∈ xs := by
+  induction n with
+  | zero => intro i hi; omega
+  | succ n ih =>
+    rw [gadgetFamily, all_false_conj] at hd
+    intro i hi
+    by_cases he : i = n
+    · subst i; exact gadget_requires_pivot xs n hd.1
+    · exact ih hd.2.1 i (by omega)
+
+def removeOne (x : Nat) : List Nat → List Nat
+  | [] => []
+  | y :: ys => if x = y then ys else y :: removeOne x ys
+
+theorem remove_one_length (x : Nat) (xs : List Nat) (h : x ∈ xs) :
+    (removeOne x xs).length + 1 = xs.length := by
+  induction xs with
+  | nil => cases h
+  | cons y ys ih =>
+    by_cases he : x = y
+    · simp [removeOne,he]
+    · have ht : x ∈ ys := by
+        rcases List.mem_cons.mp h with hh | hh
+        · exact False.elim (he hh)
+        · exact hh
+      simp only [removeOne,if_neg he,List.length_cons]
+      have hh := ih ht
+      omega
+
+theorem remove_one_other (x y : Nat) (xs : List Nat)
+    (hne : y ≠ x) (h : y ∈ xs) : y ∈ removeOne x xs := by
+  induction xs with
+  | nil => cases h
+  | cons z zs ih =>
+    by_cases he : x = z
+    · subst z
+      simp only [removeOne,if_pos rfl]
+      rcases List.mem_cons.mp h with hh | hh
+      · exact False.elim (hne hh)
+      · exact hh
+    · simp only [removeOne,if_neg he]
+      rcases List.mem_cons.mp h with hh | hh
+      · exact List.mem_cons.mpr (Or.inl hh)
+      · exact List.mem_cons.mpr (Or.inr (ih hh))
+
+theorem pivot_cover_length (n : Nat) (xs : List Nat)
+    (h : ∀ i, i < n → 3*i ∈ xs) : n ≤ xs.length := by
+  induction n generalizing xs with
+  | zero => exact Nat.zero_le _
+  | succ n ih =>
+    have hm := h n (by omega)
+    have ht : ∀ i, i < n → 3*i ∈ removeOne (3*n) xs := by
+      intro i hi
+      apply remove_one_other
+      · omega
+      · exact h i (by omega)
+    have hl := ih (removeOne (3*n) xs) ht
+    have hr := remove_one_length (3*n) xs hm
+    omega
+
+theorem family_backdoor_lower_bound (n : Nat) (xs : List Nat) (b : Bool)
+    (h : solveBackdoor xs (gadgetFamily n) = some b) : n ≤ xs.length :=
+  pivot_cover_length n xs (family_requires_pivots n xs (backdoor_all_false xs _ b h))
+
+theorem gadget_family_size (n : Nat) : nodes (gadgetFamily n) = 8*n+1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp [gadgetFamily,gadget,nodes,ih]
+    omega
+
+#print axioms all_false_conj
+#print axioms all_false_disj
+#print axioms all_false_unassigned
+#print axioms backdoor_all_false
+#print axioms gadget_requires_pivot
+#print axioms family_requires_pivots
+#print axioms remove_one_length
+#print axioms remove_one_other
+#print axioms pivot_cover_length
+#print axioms family_backdoor_lower_bound
+#print axioms gadget_family_size
+
 end DecomposableSAT
