@@ -687,10 +687,10 @@ private theorem fallback_valid (e : Expr) : (selectFallback e).Valid e := by
       exact conjunction_sat_iff a b ((disjoint_correct _ _).mp hd)
     · rw [if_neg hd]
       exact branch_from_valid _ _
-  | bot => exact branch_from_valid _ _
-  | top => exact branch_from_valid _ _
-  | lit x p => exact branch_from_valid _ _
-  | disj a b => exact branch_from_valid _ _
+  | bot => exact True.intro
+  | top => exact True.intro
+  | lit x p => exact True.intro
+  | disj a b => exact branch_from_valid (.disj a b) (vars (.disj a b))
 
 theorem select_action_valid (e : Expr) : (selectAction e).Valid e := by
   unfold selectAction
