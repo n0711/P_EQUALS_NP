@@ -1329,4 +1329,33 @@ theorem preprocessed_padded_calls (n : Nat) :
 #print axioms preprocessed_correct
 #print axioms preprocessed_padded_calls
 
+/- Regression family with no complementary literals within any clause.
+   These finite checks do not establish an asymptotic lower bound. -/
+def nonTautGadget (i : Nat) : Expr :=
+  .conj (.disj (.lit (3*i+1) true) (.disj (.lit (3*i+2) true) (.lit 0 true)))
+        (.disj (.lit (3*i+1) false) (.disj (.lit (3*i+3) true) (.lit 0 true)))
+
+def nonTautFamily : Nat → Expr
+  | 0 => .lit 0 true
+  | n+1 => .conj (nonTautGadget n) (nonTautFamily n)
+
+theorem non_taut_family_sat (n : Nat) : Sat (nonTautFamily n) := by
+  refine ⟨fun _ => true, ?_⟩
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [nonTautFamily,nonTautGadget,eval,ih]
+
+def preprocessedCalls (e : Expr) : Nat :=
+  let f := dropTautologies e
+  (countedMerged (potential f) f).1
+
+-- Closed executable checks, not a proof of a universal growth recurrence.
+example : preprocessedCalls (nonTautFamily 1) = 11 := by decide
+example : preprocessedCalls (nonTautFamily 2) = 31 := by decide
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 2000000 in
+example : preprocessedCalls (nonTautFamily 3) = 71 := by decide
+
+#print axioms non_taut_family_sat
+
 end DecomposableSAT
