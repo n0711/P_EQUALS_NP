@@ -599,4 +599,154 @@ theorem linked_local_lower_bound (choose : Expr → List Nat) (n : Nat) (b : Boo
 #print axioms linked_global_lower_bound
 #print axioms linked_local_lower_bound
 
+/- Dynamic splitting and branch simplification. Fuel bounds recursion depth.
+   A missing result is inconclusive, never an UNSAT certificate. -/
+def smartAnd (a b : Expr) : Expr :=
+  match a, b with
+  | .bot, _ | _, .bot => .bot
+  | .top, e | e, .top => e
+  | a, b => .conj a b
+
+def smartOr (a b : Expr) : Expr :=
+  match a, b with
+  | .top, _ | _, .top => .top
+  | .bot, e | e, .bot => e
+  | a, b => .disj a b
+
+theorem smart_and_correct (v : Valuation) (a b : Expr) :
+    eval v (smartAnd a b) = (eval v a && eval v b) := by
+  cases a <;> cases b <;> simp [smartAnd,eval]
+
+theorem smart_or_correct (v : Valuation) (a b : Expr) :
+    eval v (smartOr a b) = (eval v a || eval v b) := by
+  cases a <;> cases b <;> simp [smartOr,eval]
+
+def simplify : Expr → Expr
+  | .conj a b => smartAnd (simplify a) (simplify b)
+  | .disj a b => smartOr (simplify a) (simplify b)
+  | e => e
+
+theorem simplify_correct (v : Valuation) (e : Expr) :
+    eval v (simplify e) = eval v e := by
+  induction e with
+  | bot => rfl
+  | top => rfl
+  | lit x p => rfl
+  | conj a b ia ib => simp [simplify,smart_and_correct,ia,ib,eval]
+  | disj a b ia ib => simp [simplify,smart_or_correct,ia,ib,eval]
+
+theorem simplify_sat_iff (e : Expr) : Sat (simplify e) ↔ Sat e := by
+  constructor
+  · intro ⟨v,h⟩
+    exact ⟨v,(simplify_correct v e).symm.trans h⟩
+  · intro ⟨v,h⟩
+    exact ⟨v,(simplify_correct v e).trans h⟩
+
+def combineBranches (a b : Option Bool) : Option Bool :=
+  match a,b with
+  | some x, some y => some (x || y)
+  | _, _ => none
+
+-- Separate the choice of action from its execution to expose the proof obligations.
+inductive Action where
+  | terminal (b : Bool)
+  | split (a b : Expr)
+  | branch (x : Nat)
+  | stuck
+
+def selectAction (e : Expr) : Action :=
+  if checkDecomposable e then .terminal (decideSat e)
+  else
+    match e with
+    | .conj a b =>
+      if disjointCheck (vars a) (vars b) then .split a b
+      else match vars e with
+           | x :: _ => .branch x
+           | [] => .stuck
+    | _ =>
+      match vars e with
+      | x :: _ => .branch x
+      | [] => .stuck
+
+def Action.Valid (e : Expr) : Action → Prop
+  | .terminal b => b = true ↔ Sat e
+  | .split a b => Sat e ↔ Sat a ∧ Sat b
+  | .branch _ | .stuck => True
+
+theorem select_action_valid (e : Expr) : (selectAction e).Valid e := by
+  unfold selectAction
+  split
+  · rename_i h
+    exact decide_correct e ((check_decomposable_correct e).mp h)
+  · cases e with
+    | conj a b =>
+      split
+      · rename_i h
+        exact conjunction_sat_iff a b ((disjoint_correct _ _).mp h)
+      · split <;> exact True.intro
+    | bot => split <;> exact True.intro
+    | top => split <;> exact True.intro
+    | lit x p => split <;> exact True.intro
+    | disj a b => split <;> exact True.intro
+
+def solveDynamic : Nat → Expr → Option Bool
+  | 0, e => if checkDecomposable e then some (decideSat e) else none
+  | n+1, e =>
+    match selectAction e with
+    | .terminal b => some b
+    | .split a b => combineAnswers (solveDynamic n a) (solveDynamic n b)
+    | .branch x => combineBranches
+        (solveDynamic n (simplify (restrict x false e)))
+        (solveDynamic n (simplify (restrict x true e)))
+    | .stuck => none
+
+theorem dynamic_sound (n : Nat) (e : Expr) (b : Bool)
+    (h : solveDynamic n e = some b) : b = true ↔ Sat e := by
+  induction n generalizing e b with
+  | zero =>
+    exact backdoor_sound [] e b h
+  | succ n ih =>
+    have hv := select_action_valid e
+    cases ha : selectAction e with
+    | terminal c =>
+      rw [ha] at hv
+      simp [solveDynamic,ha] at h
+      subst b
+      exact hv
+    | stuck => simp [solveDynamic,ha] at h
+    | split a c =>
+      rw [ha] at hv
+      cases h0 : solveDynamic n a with
+      | none => simp [solveDynamic,ha,combineAnswers,h0] at h
+      | some x =>
+        cases h1 : solveDynamic n c with
+        | none => simp [solveDynamic,ha,combineAnswers,h0,h1] at h
+        | some y =>
+          simp [solveDynamic,ha,combineAnswers,h0,h1] at h
+          subst b
+          rw [Bool.and_eq_true,ih _ _ h0,ih _ _ h1]
+          exact hv.symm
+    | branch x =>
+      cases h0 : solveDynamic n (simplify (restrict x false e)) with
+      | none => simp [solveDynamic,ha,combineBranches,h0] at h
+      | some a =>
+        cases h1 : solveDynamic n (simplify (restrict x true e)) with
+        | none => simp [solveDynamic,ha,combineBranches,h0,h1] at h
+        | some c =>
+          simp [solveDynamic,ha,combineBranches,h0,h1] at h
+          subst b
+          rw [Bool.or_eq_true,ih _ _ h0,ih _ _ h1,
+            simplify_sat_iff,simplify_sat_iff]
+          exact (restriction_sat_split x e).symm
+
+-- Executable regression on the former linked-family obstruction.
+example : solveDynamic 16 (linkedFamily 3) = some true := by decide
+
+#print axioms smart_and_correct
+#print axioms smart_or_correct
+#print axioms simplify_correct
+#print axioms simplify_sat_iff
+#print axioms select_action_valid
+#print axioms dynamic_sound
+
 end DecomposableSAT
