@@ -1205,7 +1205,7 @@ theorem merged_padded_calls (n fuel : Nat) (h : n ≤ fuel) :
     | succ k =>
       have hk : n ≤ k := by omega
       have hh := ih k hk
-      simp only [countedMerged,padded_action,padded_branch,if_pos rfl]
+      simp only [countedMerged,padded_action,padded_branch,if_pos rfl,if_true]
       omega
 
 /- Certified tautology elimination: collect literal disjuncts only.
