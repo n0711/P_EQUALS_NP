@@ -1535,4 +1535,132 @@ theorem non_taut_unit_calls (n : Nat) :
 #print axioms non_taut_preprocess_top
 #print axioms non_taut_unit_calls
 
+/- Global memoization across recursive siblings. The key includes fuel,
+   so even an inconclusive answer is cached with its exact semantics.
+   Association-list lookup uses full structural equality, not a hash. -/
+abbrev MemoKey := Nat × Expr
+abbrev Memo := List (MemoKey × Option Bool)
+abbrev MemoResult := Option Bool × Memo
+
+def memoLookup (key : MemoKey) : Memo → Option (Option Bool)
+  | [] => none
+  | (k,r) :: tail => if key = k then some r else memoLookup key tail
+
+def MemoValid (m : Memo) : Prop :=
+  ∀ k r, (k,r) ∈ m → r = solveDynamic k.1 k.2
+
+theorem memo_lookup_member (k : MemoKey) (m : Memo) (r : Option Bool)
+    (h : memoLookup k m = some r) : (k,r) ∈ m := by
+  induction m with
+  | nil => cases h
+  | cons entry tail ih =>
+    obtain ⟨j,s⟩ := entry
+    by_cases he : k = j
+    · subst j
+      simp [memoLookup] at h
+      subst s
+      exact List.Mem.head _
+    · have ht : memoLookup k tail = some r := by simpa [memoLookup,he] using h
+      exact List.Mem.tail _ (ih ht)
+
+theorem memo_insert_valid (k : MemoKey) (r : Option Bool) (m : Memo)
+    (hv : MemoValid m) (hr : r = solveDynamic k.1 k.2) :
+    MemoValid ((k,r)::m) := by
+  intro j s h
+  rcases List.mem_cons.mp h with he | ht
+  · cases he
+    exact hr
+  · exact hv j s ht
+
+def memoWrap (k : MemoKey) (m : Memo) (compute : Unit → MemoResult) : MemoResult :=
+  match memoLookup k m with
+  | some r => (r,m)
+  | none =>
+    let out := compute ()
+    (out.1, (k,out.1)::out.2)
+
+theorem memo_wrap_correct (k : MemoKey) (m : Memo) (compute : Unit → MemoResult)
+    (hv : MemoValid m)
+    (hc : (compute ()).1 = solveDynamic k.1 k.2 ∧ MemoValid (compute ()).2) :
+    (memoWrap k m compute).1 = solveDynamic k.1 k.2 ∧
+      MemoValid (memoWrap k m compute).2 := by
+  cases h : memoLookup k m with
+  | none =>
+    simp only [memoWrap,h]
+    exact ⟨hc.1,memo_insert_valid _ _ _ hc.2 hc.1⟩
+  | some r =>
+    simp only [memoWrap,h]
+    exact ⟨hv k r (memo_lookup_member k m r h),hv⟩
+
+def memoStep (rec : Expr → Memo → MemoResult) (e : Expr) (m : Memo) : MemoResult :=
+  match selectAction e with
+  | .terminal b => (some b,m)
+  | .stuck => (none,m)
+  | .split a b =>
+    let l := rec a m
+    let r := rec b l.2
+    (combineAnswers l.1 r.1,r.2)
+  | .branch x =>
+    let l := rec (simplify (restrict x false e)) m
+    let r := rec (simplify (restrict x true e)) l.2
+    (combineBranches l.1 r.1,r.2)
+
+theorem memo_step_correct (n : Nat) (rec : Expr → Memo → MemoResult)
+    (hrec : ∀ e m, MemoValid m →
+      (rec e m).1 = solveDynamic n e ∧ MemoValid (rec e m).2)
+    (e : Expr) (m : Memo) (hv : MemoValid m) :
+    (memoStep rec e m).1 = solveDynamic (n+1) e ∧ MemoValid (memoStep rec e m).2 := by
+  cases h : selectAction e with
+  | terminal b => exact ⟨by simp [memoStep,solveDynamic,h],by simpa [memoStep,h] using hv⟩
+  | stuck => exact ⟨by simp [memoStep,solveDynamic,h],by simpa [memoStep,h] using hv⟩
+  | split a b =>
+    have ha := hrec a m hv
+    have hb := hrec b (rec a m).2 ha.2
+    simp only [memoStep,solveDynamic,h]
+    exact ⟨by rw [ha.1,hb.1],hb.2⟩
+  | branch x =>
+    have ha := hrec (simplify (restrict x false e)) m hv
+    have hb := hrec (simplify (restrict x true e))
+      (rec (simplify (restrict x false e)) m).2 ha.2
+    simp only [memoStep,solveDynamic,h]
+    exact ⟨by rw [ha.1,hb.1],hb.2⟩
+
+def memoSolve : Nat → Expr → Memo → MemoResult
+  | 0,e,m => memoWrap (0,e) m (fun _ => (solveDynamic 0 e,m))
+  | n+1,e,m => memoWrap (n+1,e) m (fun _ => memoStep (memoSolve n) e m)
+
+theorem memo_solver_invariant (n : Nat) (e : Expr) (m : Memo)
+    (hv : MemoValid m) :
+    (memoSolve n e m).1 = solveDynamic n e ∧ MemoValid (memoSolve n e m).2 := by
+  induction n generalizing e m with
+  | zero =>
+    exact memo_wrap_correct (0,e) m _ hv ⟨rfl,hv⟩
+  | succ n ih =>
+    exact memo_wrap_correct (n+1,e) m _ hv
+      (memo_step_correct n (memoSolve n) ih e m hv)
+
+def solveMemo (e : Expr) : Bool :=
+  let f := unitPreprocess e
+  (memoSolve (potential f) f []).1.getD false
+
+theorem memo_total_correct (e : Expr) : solveMemo e = true ↔ Sat e := by
+  have hv : MemoValid [] := by intro k r h; cases h
+  have he := (memo_solver_invariant (potential (unitPreprocess e)) (unitPreprocess e) [] hv).1
+  unfold solveMemo
+  rw [he]
+  exact (total_correct _).trans ((propagate_sat _ _).trans (drop_tautologies_sat e))
+
+-- On the older tautological family, without preprocessing, the two identical
+-- children at equal fuel share one entry rather than recomputing both.
+example : (memoSolve 8 (paddedFamily 3) []).2.length = 4 := by decide
+example : solveMemo (nonTautFamily 3) = true := by decide
+example : solveMemo (.conj (.lit 0 true) (.lit 0 false)) = false := by decide
+
+#print axioms memo_lookup_member
+#print axioms memo_insert_valid
+#print axioms memo_wrap_correct
+#print axioms memo_step_correct
+#print axioms memo_solver_invariant
+#print axioms memo_total_correct
+
 end DecomposableSAT
