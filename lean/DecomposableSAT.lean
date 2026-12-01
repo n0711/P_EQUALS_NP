@@ -1512,6 +1512,7 @@ theorem non_taut_preprocess_top (n : Nat) : unitPreprocess (nonTautFamily n) = .
   cases h : potential (nonTautFamily n) with
   | zero => omega
   | succ k =>
+    rw [h]
     simp only [propagate,non_taut_find_unit,non_taut_unit_collapse]
     exact propagate_top k
 
