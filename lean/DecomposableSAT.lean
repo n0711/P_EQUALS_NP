@@ -1508,11 +1508,11 @@ theorem propagate_top (n : Nat) : propagate n .top = .top := by
 theorem non_taut_preprocess_top (n : Nat) : unitPreprocess (nonTautFamily n) = .top := by
   unfold unitPreprocess
   rw [non_taut_drop]
+  change propagate (potential (nonTautFamily n)) (nonTautFamily n) = .top
   have hp := potential_positive (nonTautFamily n)
   cases h : potential (nonTautFamily n) with
   | zero => omega
   | succ k =>
-    rw [h]
     simp only [propagate,non_taut_find_unit,non_taut_unit_collapse]
     exact propagate_top k
 
@@ -1646,7 +1646,7 @@ def solveMemo (e : Expr) : Bool :=
 theorem memo_total_correct (e : Expr) : solveMemo e = true ↔ Sat e := by
   have hv : MemoValid [] := by intro k r h; cases h
   have he := (memo_solver_invariant (potential (unitPreprocess e)) (unitPreprocess e) [] hv).1
-  unfold solveMemo
+  change (memoSolve (potential (unitPreprocess e)) (unitPreprocess e) []).1.getD false = true ↔ Sat e
   rw [he]
   exact (total_correct _).trans ((propagate_sat _ _).trans (drop_tautologies_sat e))
 
