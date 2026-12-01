@@ -1358,4 +1358,180 @@ example : preprocessedCalls (nonTautFamily 3) = 71 := by decide
 
 #print axioms non_taut_family_sat
 
+/- Certified unit propagation for conjunctive literal occurrences.
+A literal inside a disjunction is never treated as a forced assignment. -/
+def findUnit : Expr → Option (Nat × Bool)
+  | .lit x p => some (x,p)
+  | .conj a b => match findUnit a with
+    | some u => some u
+    | none => findUnit b
+  | _ => none
+
+theorem unit_forced (e : Expr) (x : Nat) (p : Bool)
+    (hu : findUnit e = some (x,p)) (v : Valuation) (hv : eval v e = true) :
+    v x = p := by
+  induction e with
+  | bot => cases hu
+  | top => cases hu
+  | disj a b ia ib => cases hu
+  | lit y q =>
+    simp [findUnit] at hu
+    obtain ⟨hy,hq⟩ := hu
+    subst y
+    subst q
+    cases p <;> simpa [eval] using hv
+  | conj a b ia ib =>
+    change (eval v a && eval v b) = true at hv
+    rw [Bool.and_eq_true] at hv
+    cases h : findUnit a with
+    | none =>
+      have hh : findUnit b = some (x,p) := by simpa [findUnit,h] using hu
+      exact ib hh hv.2
+    | some u =>
+      have hh : findUnit a = some (x,p) := by simpa [findUnit,h] using hu
+      exact ia hh hv.1
+
+theorem unit_occurs (e : Expr) (x : Nat) (p : Bool)
+    (hu : findUnit e = some (x,p)) : x ∈ vars e := by
+  induction e with
+  | bot => cases hu
+  | top => cases hu
+  | disj a b ia ib => cases hu
+  | lit y q =>
+    simp [findUnit] at hu
+    obtain ⟨hy,hq⟩ := hu
+    subst y
+    simp [vars]
+  | conj a b ia ib =>
+    cases h : findUnit a with
+    | none =>
+      have hh : findUnit b = some (x,p) := by simpa [findUnit,h] using hu
+      exact List.mem_append.mpr (Or.inr (ib hh))
+    | some u =>
+      have hh : findUnit a = some (x,p) := by simpa [findUnit,h] using hu
+      exact List.mem_append.mpr (Or.inl (ia hh))
+
+theorem unit_restrict_sat (e : Expr) (x : Nat) (p : Bool)
+    (hu : findUnit e = some (x,p)) : Sat (restrict x p e) ↔ Sat e := by
+  constructor
+  · intro ⟨v,hv⟩
+    exact ⟨assign v x p,(restriction_correct x p v e).symm.trans hv⟩
+  · intro ⟨v,hv⟩
+    have hp := unit_forced e x p hu v hv
+    have he : assign v x p = v := by
+      funext y
+      by_cases hy : y = x
+      · subst y; simp [assign,hp]
+      · simp [assign,hy]
+    exact ⟨v,by rw [restriction_correct,he,hv]⟩
+
+def propagate : Nat → Expr → Expr
+  | 0,e => e
+  | n+1,e =>
+    match findUnit e with
+    | none => e
+    | some (x,p) => propagate n (simplify (restrict x p e))
+
+theorem propagate_sat (n : Nat) (e : Expr) : Sat (propagate n e) ↔ Sat e := by
+  induction n generalizing e with
+  | zero => rfl
+  | succ n ih =>
+    cases h : findUnit e with
+    | none => simp [propagate,h]
+    | some u =>
+      obtain ⟨x,p⟩ := u
+      simp only [propagate,h]
+      exact (ih _).trans ((simplify_sat_iff _).trans (unit_restrict_sat e x p h))
+
+theorem propagation_exhausted (n : Nat) (e : Expr) (h : potential e ≤ n) :
+    findUnit (propagate n e) = none := by
+  induction n generalizing e with
+  | zero =>
+    have hp := potential_positive e
+    omega
+  | succ n ih =>
+    cases hu : findUnit e with
+    | none => simp [propagate,hu]
+    | some u =>
+      obtain ⟨x,p⟩ := u
+      have hp := restriction_strict x p e (unit_occurs e x p hu)
+      have hs := simplify_potential (restrict x p e)
+      simp only [propagate,hu]
+      exact ih _ (by omega)
+
+def unitPreprocess (e : Expr) : Expr :=
+  let f := dropTautologies e
+  propagate (potential f) f
+
+def solveUnit (e : Expr) : Bool := solveMerged (unitPreprocess e)
+
+theorem unit_solver_correct (e : Expr) : solveUnit e = true ↔ Sat e :=
+  (merged_total_correct _).trans ((propagate_sat _ _).trans (drop_tautologies_sat e))
+
+-- Show the prior non-tautological family collapses after a single forced unit.
+theorem non_taut_find_unit (n : Nat) : findUnit (nonTautFamily n) = some (0,true) := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simpa [nonTautFamily,nonTautGadget,findUnit] using ih
+
+theorem non_taut_drop (n : Nat) : dropTautologies (nonTautFamily n) = nonTautFamily n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    have h1 : 3*n+1 ≠ 3*n+2 := by omega
+    have h2 : 3*n+1 ≠ 3*n+3 := by omega
+    have h3 : 3*n+1 ≠ 0 := by omega
+    have h4 : 3*n+2 ≠ 0 := by omega
+    have h5 : 3*n+3 ≠ 0 := by omega
+    simp only [nonTautFamily,dropTautologies,ih]
+    have hg : dropTautologies (nonTautGadget n) = nonTautGadget n := by
+      simp [nonTautGadget,dropTautologies,tautCheck,orLits,complementCheck,smartAnd,h1,h2,h3,h4,h5]
+    rw [hg]
+    cases n <;> rfl
+
+theorem non_taut_unit_collapse (n : Nat) :
+    simplify (restrict 0 true (nonTautFamily n)) = .top := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    have h1 : 3*n+1 ≠ 0 := by omega
+    have h2 : 3*n+2 ≠ 0 := by omega
+    have h3 : 3*n+3 ≠ 0 := by omega
+    change smartAnd (simplify (restrict 0 true (nonTautGadget n)))
+      (simplify (restrict 0 true (nonTautFamily n))) = .top
+    rw [ih]
+    simp [nonTautGadget,restrict,constantExpr,simplify,smartAnd,smartOr,h1,h2,h3]
+
+theorem propagate_top (n : Nat) : propagate n .top = .top := by
+  cases n <;> rfl
+
+theorem non_taut_preprocess_top (n : Nat) : unitPreprocess (nonTautFamily n) = .top := by
+  unfold unitPreprocess
+  rw [non_taut_drop]
+  have hp := potential_positive (nonTautFamily n)
+  cases h : potential (nonTautFamily n) with
+  | zero => omega
+  | succ k =>
+    simp only [propagate,non_taut_find_unit,non_taut_unit_collapse]
+    exact propagate_top k
+
+theorem non_taut_unit_calls (n : Nat) :
+    (countedMerged (potential (unitPreprocess (nonTautFamily n)))
+      (unitPreprocess (nonTautFamily n))).1 = 1 := by
+  rw [non_taut_preprocess_top]
+  rfl
+
+#print axioms unit_forced
+#print axioms unit_occurs
+#print axioms unit_restrict_sat
+#print axioms propagate_sat
+#print axioms propagation_exhausted
+#print axioms unit_solver_correct
+#print axioms non_taut_find_unit
+#print axioms non_taut_drop
+#print axioms non_taut_unit_collapse
+#print axioms propagate_top
+#print axioms non_taut_preprocess_top
+#print axioms non_taut_unit_calls
+
 end DecomposableSAT
